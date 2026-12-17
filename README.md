@@ -1,4 +1,18 @@
+<p align="left">
+  <img src="public/toi-logo.png" alt="TOI Field Official Logo" width="88" />
+</p>
+
 # TOI Spatial Understanding Tool (TOI Field)
+
+## Live App & Mobile PWA Install
+
+- **Launch Live App:** [https://ais-pre-xhbzabc72patn2qufyaw5c-753089626251.asia-southeast1.run.app](https://ais-pre-xhbzabc72patn2qufyaw5c-753089626251.asia-southeast1.run.app)
+- **Install on Android:** Open the link above in Chrome, tap the menu (`⋮`), and select **Install app** or **Add to Home screen**.
+- **Install on iPhone / iPad:** Open the link above in Safari, tap **Share**, and select **Add to Home Screen**.
+
+> *Note: GitHub only hosts source code; the link above runs the live frontend and secure Node.js backend. If you later deploy this repository to your own Cloud Run, Render, or Railway service, replace the URL above with your custom deployment link.*
+
+---
 
 ## What This App Is
 

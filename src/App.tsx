@@ -433,9 +433,16 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('inspector')}
-          className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          TOI Field
+          <img
+            src="/toi-logo.png"
+            alt="The Times of India logo"
+            className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 object-contain"
+          />
+          <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white">
+            TOI Field
+          </span>
         </button>
 
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
