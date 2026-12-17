@@ -1,0 +1,8 @@
+{
+  "name": "TOI Spatial Understanding Tool",
+  "description": "A critical tool for journalists that uses spatial understanding ",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
