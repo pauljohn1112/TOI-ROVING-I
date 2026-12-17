@@ -12,8 +12,8 @@ export default defineConfig({
       transform(code, id) {
         if (id.includes('vite/dist/client/client.mjs')) {
           return code.replace(
-            'transport.connect(createHMRHandler(handleMessage));',
-            '// HMR WebSocket disabled in preview environment'
+            /const transport = normalizeModuleRunnerTransport\([\s\S]*?\n\);/,
+            'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });'
           );
         }
       },
