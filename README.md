@@ -10,7 +10,7 @@
 - **Install on Android:** Open the link above in Chrome, tap the menu (`⋮`), and select **Install app** or **Add to Home screen**.
 - **Install on iPhone / iPad:** Open the link above in Safari, tap **Share**, and select **Add to Home Screen**.
 
-> *Note: GitHub only hosts source code; the link above runs the live frontend and secure Node.js backend. If you later deploy this repository to your own Cloud Run, Render, or Railway service, replace the URL above with your custom deployment link.*
+> *Self-hosting option:* If you also want to deploy this GitHub repository to your own Node.js host (Render, Railway, or Google Cloud Run), set Build Command to `npm run build`, Start Command to `npm start`, and add `GEMINI_API_KEY` in the host's private Environment Variables.
 
 ---
 
