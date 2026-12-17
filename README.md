@@ -6,7 +6,7 @@
 
 ## Live App & Mobile PWA Install
 
-- **Launch Live App:** [https://ais-pre-xhbzabc72patn2qufyaw5c-753089626251.asia-southeast1.run.app](https://ais-pre-xhbzabc72patn2qufyaw5c-753089626251.asia-southeast1.run.app)
+- **Launch Live App:** [https://toi-roving-i.ai.studio/](https://toi-roving-i.ai.studio/)
 - **Install on Android:** Open the link above in Chrome, tap the menu (`⋮`), and select **Install app** or **Add to Home screen**.
 - **Install on iPhone / iPad:** Open the link above in Safari, tap **Share**, and select **Add to Home Screen**.
 
