@@ -141,7 +141,7 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
                 type="text"
                 value={locationLabel}
                 onChange={(e) => onChangeLocationLabel(e.target.value)}
-                placeholder="e.g., Ward 14 Ring Road, Pune"
+                placeholder="Enter street, ward, junction, or site name"
                 className="w-full min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 dark:focus:border-slate-400"
               />
             </div>
@@ -157,7 +157,7 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
                 type="text"
                 value={reporterNotes}
                 onChange={(e) => onChangeReporterNotes(e.target.value)}
-                placeholder="e.g., Contractor billed completion yesterday"
+                placeholder="Add factual context (date observed, agency, work order no.)"
                 className="w-full min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 dark:focus:border-slate-400"
               />
             </div>

@@ -29,23 +29,6 @@ export async function fileToOptimizedMedia(file: File): Promise<EvidenceMedia> {
   };
 }
 
-export async function urlToEvidenceMedia(url: string, fileName: string): Promise<EvidenceMedia> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error('Failed to load sample evidence image.');
-  }
-  const blob = await response.blob();
-  const dataUrl = await readAsDataUrl(blob);
-  const resized = await resizeImageDataUrl(dataUrl, 1280, 0.82);
-  return {
-    dataUrl: resized,
-    base64: resized.split(',')[1] || '',
-    mimeType: 'image/jpeg',
-    kind: 'image',
-    fileName,
-  };
-}
-
 export async function createThumbnailDataUrl(dataUrl: string): Promise<string> {
   return resizeImageDataUrl(dataUrl, 360, 0.72);
 }

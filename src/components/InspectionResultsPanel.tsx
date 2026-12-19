@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkCheck,
@@ -81,6 +81,11 @@ export const InspectionResultsPanel: React.FC<InspectionResultsPanelProps> = ({
   const [qaLoading, setQaLoading] = useState(false);
   const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
   const [qaError, setQaError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQaHistory([]);
+    setQaError(null);
+  }, [lens.id, result?.analyzedAt]);
 
   const copyText = async (id: string, text: string) => {
     try {

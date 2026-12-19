@@ -397,7 +397,31 @@ export const VaultView: React.FC<VaultViewProps> = ({
       </div>
 
       <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
-        {filtered.map((doc) => {
+        {filtered.length === 0 ? (
+          <div className="p-8 text-center space-y-3">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-50">
+              {documents.length === 0
+                ? 'No Official Acts, Notifications, or Tenders Uploaded Yet'
+                : 'No Matching Vault Documents'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+              {documents.length === 0
+                ? 'Upload official Gazette PDFs, Acts, Supreme Court guidelines, government circulars, or standard municipal tenders here to store them permanently on your device, or commit them into public/vault-docs/ in your GitHub repository.'
+                : 'Try clearing your search filter or switching categories.'}
+            </p>
+            {documents.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAddForm(true)}
+                className="min-h-[42px] px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Upload First Official Document</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          filtered.map((doc) => {
           const isExpanded = expandedDocId === doc.id;
           return (
             <div key={doc.id} className="p-4 sm:p-5 space-y-3">
@@ -563,7 +587,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               )}
             </div>
           );
-        })}
+          })
+        )}
       </div>
 
       <section className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-start gap-4">

@@ -1,36 +1,5 @@
 {
   "version": 1,
-  "description": "Permanent GitHub-hosted Laws, Govt Notifications, Circulars, and Standard Civic Tender Templates for TOI Field. Commit any new .pdf, .md, or .txt file into public/vault-docs/ and add an entry below to make it permanently available on all mobile PWA installs.",
-  "documents": [
-    {
-      "id": "gh-road-resurfacing-template",
-      "title": "Standard Municipal Road Resurfacing Tender (Universal Baseline)",
-      "category": "Civic Tender Template",
-      "authority": "MoRTH / IRC:SP:84 / Municipal PWD Standard",
-      "fileUrl": "/vault-docs/standard-road-resurfacing-tender.md",
-      "fileType": "text/markdown",
-      "assignedLenses": ["tender-audit", "before-after"],
-      "autoApply": true
-    },
-    {
-      "id": "gh-water-supply-template",
-      "title": "Standard Water Supply & Pipeline Maintenance Tender",
-      "category": "Civic Tender Template",
-      "authority": "CPHEEO / Municipal Water Works Standard",
-      "fileUrl": "/vault-docs/standard-water-supply-tender.md",
-      "fileType": "text/markdown",
-      "assignedLenses": ["tender-audit", "before-after", "public-services"],
-      "autoApply": false
-    },
-    {
-      "id": "gh-community-hall-template",
-      "title": "Standard Community Hall & Civic Building Maintenance Tender",
-      "category": "Civic Tender Template",
-      "authority": "CPWD / Municipal Engineering Standard",
-      "fileUrl": "/vault-docs/standard-community-hall-tender.md",
-      "fileType": "text/markdown",
-      "assignedLenses": ["tender-audit", "before-after", "public-services"],
-      "autoApply": false
-    }
-  ]
+  "description": "Permanent GitHub-hosted official Acts, Gazette notifications, circulars, and municipal tender documents for TOI Field. Commit any verified .pdf, .md, or .txt file into public/vault-docs/ and add its entry below to load it automatically across all devices.",
+  "documents": []
 }

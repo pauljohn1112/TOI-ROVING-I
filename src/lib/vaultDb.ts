@@ -1,5 +1,5 @@
 import { BUILTIN_VAULT_DOCUMENTS } from '../data/vaultSeed';
-import { LensId, VaultDocument } from '../types/investigation';
+import { CustomClause, LensId, VaultDocument } from '../types/investigation';
 
 const DB_NAME = 'toi_field_vault_db';
 const DB_VERSION = 1;
@@ -10,6 +10,7 @@ interface DocPreference {
   id: string;
   autoApply: boolean;
   assignedLenses: LensId[];
+  extractedClauses?: CustomClause[];
 }
 
 function openVaultDb(): Promise<IDBDatabase> {
@@ -83,7 +84,11 @@ async function loadExtraGitHubRepoDocs(existingIds: Set<string>): Promise<VaultD
 
     const extra: VaultDocument[] = [];
     for (const entry of catalog.documents) {
-      if (!entry?.id || existingIds.has(entry.id) || !entry.fileUrl) continue;
+      if (!entry?.id || existingIds.has(entry.id) || typeof entry.fileUrl !== 'string') continue;
+      // Restrict catalog document fetches strictly to same-origin files inside /vault-docs/
+      if (!entry.fileUrl.startsWith('/vault-docs/') || entry.fileUrl.includes('..') || entry.fileUrl.includes('\\')) {
+        continue;
+      }
       try {
         const docResp = await fetch(entry.fileUrl);
         if (!docResp.ok) continue;
@@ -166,6 +171,9 @@ export async function loadAllVaultDocuments(): Promise<VaultDocument[]> {
       ...doc,
       autoApply: pref.autoApply,
       assignedLenses: pref.assignedLenses,
+      extractedClauses: Array.isArray(pref.extractedClauses)
+        ? pref.extractedClauses
+        : doc.extractedClauses,
     };
   });
 
@@ -194,6 +202,7 @@ export async function saveVaultDocumentPreference(
       id: doc.id,
       autoApply: doc.autoApply,
       assignedLenses: doc.assignedLenses,
+      extractedClauses: doc.extractedClauses,
     });
   }
 }

@@ -9,8 +9,27 @@ import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 
-const INTERACTIONS_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_INTERACTIONS_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_INTERACTIONS_MODEL = 'gemini-4-hydrogen';
 const DECISIONS_MODEL = 'gemini-decision-2';
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const MAX_BASE64_MEDIA_CHARS = 35_000_000;
+const MAX_BASE64_PDF_CHARS = 28_000_000;
+
+function isAllowedMediaMime(mime: unknown, kind: unknown): boolean {
+  if (typeof mime !== 'string') return false;
+  const normalized = mime.split(';')[0].trim().toLowerCase();
+  if (kind === 'video' || normalized.startsWith('video/')) {
+    return ALLOWED_VIDEO_MIMES.has(normalized);
+  }
+  return ALLOWED_IMAGE_MIMES.has(normalized);
+}
+
+function clampString(value: unknown, maxLen: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+}
 
 function getApiKey(): string | undefined {
   return process.env.GEMINI_API_KEY || process.env.API_KEY;
@@ -30,6 +49,47 @@ function createDecisionsClient(apiKey: string) {
       },
     },
   });
+}
+
+async function createInteractionWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    input: any;
+    system_instruction?: string;
+    generation_config?: { thinking_level?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' };
+    response_format?: any;
+    store?: boolean;
+  }
+): Promise<{ interaction: any; modelUsed: string }> {
+  try {
+    const interaction = await ai.interactions.create({
+      ...params,
+      model: PRIMARY_INTERACTIONS_MODEL,
+    } as any);
+    return { interaction, modelUsed: PRIMARY_INTERACTIONS_MODEL };
+  } catch (primaryErr: any) {
+    const msg = String(primaryErr?.message || '');
+    const status = primaryErr?.status || primaryErr?.statusCode;
+    const isTransient =
+      status === 503 ||
+      status === 429 ||
+      status === 500 ||
+      status === 504 ||
+      /\b(503|429|500|504|overloaded|high demand|temporarily unavailable)\b/i.test(msg);
+
+    if (!isTransient) {
+      throw primaryErr;
+    }
+
+    console.warn(
+      `[Backend] ${PRIMARY_INTERACTIONS_MODEL} transient error (${status || msg.slice(0, 80)}); failing over to ${FALLBACK_INTERACTIONS_MODEL}`
+    );
+    const interaction = await ai.interactions.create({
+      ...params,
+      model: FALLBACK_INTERACTIONS_MODEL,
+    } as any);
+    return { interaction, modelUsed: FALLBACK_INTERACTIONS_MODEL };
+  }
 }
 
 function safeParseJson(raw: string): any {
@@ -285,6 +345,23 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
+  // Baseline security headers (iframe-compatible; omits X-Frame-Options for AI Studio preview)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+    const normalizedPath = req.path.toLowerCase();
+    if (
+      normalizedPath === '/server.ts' ||
+      normalizedPath === '/server.cjs' ||
+      normalizedPath === '/server.cjs.map' ||
+      normalizedPath.startsWith('/.env')
+    ) {
+      return res.status(404).json({ error: 'Not found.' });
+    }
+    return next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', hasApiKey: Boolean(getApiKey()) });
   });
@@ -302,6 +379,14 @@ async function startServer() {
       const { document, lensTitle, legalFramework } = req.body || {};
       if (!document?.base64 && !document?.pastedText?.trim()) {
         return res.status(400).json({ error: 'Provide a PDF document or pasted tender/rule text.' });
+      }
+      if (document?.base64) {
+        if (typeof document.base64 !== 'string' || document.base64.length > MAX_BASE64_PDF_CHARS) {
+          return res.status(413).json({ error: 'Attached PDF exceeds the maximum allowed size.' });
+        }
+        if (document.mimeType !== 'application/pdf') {
+          return res.status(400).json({ error: 'Only PDF files are supported for binary document extraction.' });
+        }
       }
 
       const ai = createInteractionsClient(apiKey);
@@ -323,8 +408,7 @@ async function startServer() {
         });
       }
 
-      const interaction = await ai.interactions.create({
-        model: INTERACTIONS_MODEL,
+      const { interaction } = await createInteractionWithFallback(ai, {
         input: blocks,
         generation_config: { thinking_level: 'low' },
         system_instruction:
@@ -400,27 +484,58 @@ async function startServer() {
         customClauses = [],
       } = req.body || {};
 
-      if (!lens || !media?.base64) {
+      if (!lens || typeof lens !== 'object' || !media?.base64 || typeof media.base64 !== 'string') {
         return res.status(400).json({ error: 'Lens definition and field image/video are required.' });
       }
+      if (!isAllowedMediaMime(media.mimeType, media.kind)) {
+        return res.status(400).json({ error: 'Unsupported media type. Use JPEG, PNG, WebP, MP4, or WebM.' });
+      }
+      if (media.base64.length > MAX_BASE64_MEDIA_CHARS) {
+        return res.status(413).json({ error: 'Uploaded media exceeds the maximum allowed size.' });
+      }
+      if (referenceMedia?.base64) {
+        if (
+          typeof referenceMedia.base64 !== 'string' ||
+          referenceMedia.base64.length > MAX_BASE64_MEDIA_CHARS ||
+          !isAllowedMediaMime(referenceMedia.mimeType, 'image')
+        ) {
+          return res.status(400).json({ error: 'Reference comparison file must be a valid JPEG, PNG, or WebP image.' });
+        }
+      }
+      if (document?.base64) {
+        if (
+          typeof document.base64 !== 'string' ||
+          document.base64.length > MAX_BASE64_PDF_CHARS ||
+          document.mimeType !== 'application/pdf'
+        ) {
+          return res.status(400).json({ error: 'Site-specific binary document must be a valid PDF under 20 MB.' });
+        }
+      }
+
+      const safeLocation = clampString(locationLabel, 240);
+      const safeNotes = clampString(reporterNotes, 2000);
+      const safeLensTitle = clampString(lens.title, 160) || 'Field Inspection';
+      const safeLensBeat = clampString(lens.beat, 120);
+      const safeLegalFramework = clampString(lens.legalFramework, 300);
+      const safeSpatialInstructions = clampString(lens.spatialInstructions, 2500);
 
       const enabledCustomClauses = Array.isArray(customClauses)
-        ? customClauses.filter((c: any) => c && c.enabled && c.question)
+        ? customClauses.filter((c: any) => c && c.enabled && typeof c.question === 'string' && c.question.trim()).slice(0, 8)
         : [];
 
       const clauseContext = enabledCustomClauses.length
         ? `\nSpecific Tender / Vault Clauses to audit:\n${enabledCustomClauses
-            .map((c: any) => `- [${c.clauseRef}] ${c.title}: ${c.question}`)
+            .map((c: any) => `- [${clampString(c.clauseRef, 40)}] ${clampString(c.title, 120)}: ${clampString(c.question, 300)}`)
             .join('\n')}`
         : '';
 
       const spatialContextText = [
-        `Investigative Mode: ${lens.title} (${lens.beat})`,
-        `Applicable Legal / Regulatory Framework: ${lens.legalFramework}`,
-        locationLabel ? `Field Location: ${locationLabel}` : '',
-        reporterNotes ? `Reporter Field Notes: ${reporterNotes}` : '',
+        `Investigative Mode: ${safeLensTitle}${safeLensBeat ? ` (${safeLensBeat})` : ''}`,
+        safeLegalFramework ? `Applicable Legal / Regulatory Framework: ${safeLegalFramework}` : '',
+        safeLocation ? `Field Location: ${safeLocation}` : '',
+        safeNotes ? `Reporter Field Notes: ${safeNotes}` : '',
         clauseContext,
-        `\nTask Instructions: ${lens.spatialInstructions}`,
+        safeSpatialInstructions ? `\nTask Instructions: ${safeSpatialInstructions}` : '',
         `\nIMPORTANT: Apply ALL attached Permanent Vault universal baselines (such as universal road resurfacing, water supply, or community hall tender conditions and Indian Acts) alongside any site-specific uploaded tender. Return accurate 2D bounding boxes [ymin, xmin, ymax, xmax] normalized 0-1000 on the primary field image (and [y, x] points when counting people/vehicles). Never fabricate objects that are not visibly present.`,
       ]
         .filter(Boolean)
@@ -453,7 +568,7 @@ async function startServer() {
       const decisionsQuestions: Record<string, any> = {};
       const decisionMeta: Record<string, { label: string; clauseRef?: string; type: 'noul' | 'choice' | 'score'; maxScore?: number }> = {};
 
-      for (const q of lens.decisionQuestions || []) {
+      for (const q of (Array.isArray(lens.decisionQuestions) ? lens.decisionQuestions : []).slice(0, 10)) {
         const key = sanitizeDecisionKey(q.key, Object.keys(decisionsQuestions).length);
         if (q.type === 'noul') {
           decisionsQuestions[key] = {
@@ -507,8 +622,7 @@ async function startServer() {
       const decisionsAi = createDecisionsClient(apiKey);
 
       const [spatialSettled, decisionsSettled] = await Promise.allSettled([
-        ai.interactions.create({
-          model: INTERACTIONS_MODEL,
+        createInteractionWithFallback(ai, {
           input: spatialBlocks,
           generation_config: { thinking_level: 'low' },
           system_instruction:
@@ -531,7 +645,7 @@ async function startServer() {
         throw spatialSettled.reason;
       }
 
-      const spatialRaw = spatialSettled.value.output_text || '';
+      const spatialRaw = spatialSettled.value.interaction.output_text || '';
       const spatial = safeParseJson(spatialRaw);
 
       let decisions: any[] = [];
@@ -614,8 +728,14 @@ async function startServer() {
         document,
         vaultDocuments = [],
       } = req.body || {};
-      if (!question?.trim()) {
+      if (!question || typeof question !== 'string' || !question.trim()) {
         return res.status(400).json({ error: 'Enter a follow-up question.' });
+      }
+      if (question.length > 1500) {
+        return res.status(400).json({ error: 'Follow-up question is too long (max 1500 characters).' });
+      }
+      if (media?.base64 && (!isAllowedMediaMime(media.mimeType, media.kind) || typeof media.base64 !== 'string' || media.base64.length > MAX_BASE64_MEDIA_CHARS)) {
+        return res.status(400).json({ error: 'Invalid or oversized media attachment.' });
       }
 
       const ai = createInteractionsClient(apiKey);
@@ -632,8 +752,7 @@ async function startServer() {
           .join('\n'),
       });
 
-      const interaction = await ai.interactions.create({
-        model: INTERACTIONS_MODEL,
+      const { interaction } = await createInteractionWithFallback(ai, {
         input: blocks,
         generation_config: { thinking_level: 'low' },
         system_instruction:

@@ -24,8 +24,6 @@ interface SpatialEvidenceCanvasProps {
   onUploadMedia: (file: File) => void;
   onUploadReference: (file: File) => void;
   onClearReference: () => void;
-  onLoadSample: () => void;
-  sampleLabel: string;
   locationLabel: string;
   coords: { lat: number; lng: number } | null;
   onLocate: () => void;
@@ -76,8 +74,6 @@ export const SpatialEvidenceCanvas: React.FC<SpatialEvidenceCanvasProps> = ({
   onUploadMedia,
   onUploadReference,
   onClearReference,
-  onLoadSample,
-  sampleLabel,
   locationLabel,
   coords,
   onLocate,
@@ -171,7 +167,7 @@ export const SpatialEvidenceCanvas: React.FC<SpatialEvidenceCanvasProps> = ({
               Capture or Load Field Evidence
             </h3>
             <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-              Use your phone camera, upload a photo{allowVideo ? ' or short video clip' : ''}, or test immediately with a documentary field sample.
+              Use your phone camera or upload a real photo{allowVideo ? ' or short video clip' : ''} from your device to begin spatial and Decisions 2 verification.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -189,13 +185,6 @@ export const SpatialEvidenceCanvas: React.FC<SpatialEvidenceCanvasProps> = ({
               >
                 <Upload className="w-4 h-4" />
                 <span>Upload Media</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLoadSample}
-                className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Load Sample: {sampleLabel}
               </button>
             </div>
           </div>
@@ -384,13 +373,6 @@ export const SpatialEvidenceCanvas: React.FC<SpatialEvidenceCanvasProps> = ({
           >
             <Upload className="w-3.5 h-3.5" />
             <span>{allowVideo ? 'Photo / Video' : 'Photo'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onLoadSample}
-            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-slate-900 dark:hover:border-slate-400 text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Field Sample
           </button>
           <button
             type="button"

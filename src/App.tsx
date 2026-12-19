@@ -20,7 +20,6 @@ import { LensDirectoryView } from './components/LensDirectoryView';
 import { SpatialEvidenceCanvas } from './components/SpatialEvidenceCanvas';
 import { VaultView } from './components/VaultView';
 import { BEAT_GROUPS, LENSES, LENS_MAP } from './data/lenses';
-import { FIELD_SAMPLES, getRecommendedSampleForLens } from './data/samples';
 import { BUILTIN_VAULT_DOCUMENTS } from './data/vaultSeed';
 import { OfflineIndicator, PWAInstallButton } from './hooks/usePWA';
 import { postJson } from './lib/api';
@@ -31,7 +30,6 @@ import {
   downloadTextFile,
   fileToOptimizedMedia,
   pdfFileToBase64,
-  urlToEvidenceMedia,
 } from './lib/mediaUtils';
 import {
   deleteUserVaultDocument,
@@ -105,7 +103,6 @@ export default function App() {
   });
 
   const activeLens = LENS_MAP[activeLensId];
-  const recommendedSample = getRecommendedSampleForLens(activeLensId);
 
   const vaultDocumentsForLens = useMemo(
     () => vaultDocuments.filter((doc) => doc.assignedLenses.includes(activeLensId)),
@@ -169,31 +166,6 @@ export default function App() {
     }
   }, [savedCases]);
 
-  // Preload the Road Tender sample on initial mount so the inspector opens ready to demonstrate
-  useEffect(() => {
-    let active = true;
-    const initial = FIELD_SAMPLES[0];
-    urlToEvidenceMedia(initial.imageUrl, `${initial.id}.jpg`)
-      .then((loaded) => {
-        if (!active) return;
-        setMedia(loaded);
-        setLocationLabel(initial.locationLabel);
-        setReporterNotes(initial.reporterNote);
-        if (initial.sampleDocumentText) {
-          setDocumentAttachment({
-            fileName: initial.sampleDocumentTitle || 'Municipal Tender',
-            pastedText: initial.sampleDocumentText,
-          });
-        }
-      })
-      .catch(() => {
-        // user can upload/capture if preload fails
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const handleAddVaultDoc = async (doc: VaultDocument) => {
     await saveUserVaultDocument(doc);
     setVaultDocuments((prev) => [doc, ...prev]);
@@ -219,33 +191,6 @@ export default function App() {
     setAnalysisError(null);
     setSelectedDetectionId(null);
     setCaseSaved(false);
-  };
-
-  const handleLoadRecommendedSample = async () => {
-    setAnalysisError(null);
-    setResult(null);
-    setSelectedDetectionId(null);
-    setCaseSaved(false);
-    setCustomClauses([]);
-    try {
-      const loaded = await urlToEvidenceMedia(
-        recommendedSample.imageUrl,
-        `${recommendedSample.id}.jpg`
-      );
-      setMedia(loaded);
-      setLocationLabel(recommendedSample.locationLabel);
-      setReporterNotes(recommendedSample.reporterNote);
-      setDocumentAttachment(
-        recommendedSample.sampleDocumentText
-          ? {
-              fileName: recommendedSample.sampleDocumentTitle || 'Sample Rules',
-              pastedText: recommendedSample.sampleDocumentText,
-            }
-          : null
-      );
-    } catch (err: any) {
-      setAnalysisError(err?.message || 'Could not load field sample.');
-    }
   };
 
   const handleUploadMedia = async (file: File) => {
@@ -321,7 +266,7 @@ export default function App() {
 
   const handleRunInspection = async () => {
     if (!media) {
-      setAnalysisError('Capture a photo/clip or load a field sample before running the audit.');
+      setAnalysisError('Capture a photo/clip with the camera or upload field media before running the audit.');
       return;
     }
     setIsAnalyzing(true);
@@ -607,8 +552,6 @@ export default function App() {
                     onUploadMedia={handleUploadMedia}
                     onUploadReference={handleUploadReference}
                     onClearReference={() => setReferenceMedia(null)}
-                    onLoadSample={handleLoadRecommendedSample}
-                    sampleLabel={recommendedSample.title}
                     locationLabel={locationLabel}
                     coords={coords}
                     onLocate={handleLocate}
