@@ -150,6 +150,24 @@ export interface InspectionResponse {
   analyzedAt: string;
 }
 
+export type ReplyTrackingStatus =
+  | 'draft'
+  | 'sent'
+  | 'response_received'
+  | 'overdue_no_reply';
+
+export interface RtiFollowUpRecord {
+  rtiFiledDate?: string; // YYYY-MM-DD (30-day PIO statutory deadline calculated automatically)
+  rtiRegistrationNo?: string;
+  pioAuthority?: string;
+  firstAppealDate?: string;
+  rightOfReplyContact?: string;
+  rightOfReplySentAt?: string; // YYYY-MM-DD
+  rightOfReplyDeadline?: string; // YYYY-MM-DD
+  rightOfReplyStatus?: ReplyTrackingStatus;
+  officialResponseSummary?: string;
+}
+
 export interface FieldCaseRecord {
   id: string;
   lensId: LensId;
@@ -162,6 +180,7 @@ export interface FieldCaseRecord {
   documentName?: string;
   reporterNotes?: string;
   result: InspectionResponse;
+  rtiFollowUp?: RtiFollowUpRecord;
 }
 
 export interface EvidenceMedia {

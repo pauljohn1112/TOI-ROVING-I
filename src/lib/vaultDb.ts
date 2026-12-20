@@ -11,6 +11,7 @@ interface DocPreference {
   autoApply: boolean;
   assignedLenses: LensId[];
   extractedClauses?: CustomClause[];
+  contentText?: string;
 }
 
 function openVaultDb(): Promise<IDBDatabase> {
@@ -171,6 +172,8 @@ export async function loadAllVaultDocuments(): Promise<VaultDocument[]> {
       ...doc,
       autoApply: pref.autoApply,
       assignedLenses: pref.assignedLenses,
+      contentText: pref.contentText || doc.contentText,
+      pdfBase64: pref.contentText ? undefined : doc.pdfBase64,
       extractedClauses: Array.isArray(pref.extractedClauses)
         ? pref.extractedClauses
         : doc.extractedClauses,
@@ -203,6 +206,7 @@ export async function saveVaultDocumentPreference(
       autoApply: doc.autoApply,
       assignedLenses: doc.assignedLenses,
       extractedClauses: doc.extractedClauses,
+      contentText: doc.contentText,
     });
   }
 }

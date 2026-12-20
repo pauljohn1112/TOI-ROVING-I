@@ -6,14 +6,23 @@ import {
   FileUp,
   FolderGit2,
   ListChecks,
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { LENSES, LENS_MAP } from '../data/lenses';
 import { postJson } from '../lib/api';
-import { pdfFileToBase64 } from '../lib/mediaUtils';
+import {
+  SUPPORTED_DOCUMENT_ACCEPT,
+  ParsedUploadedDocument,
+  extractTextFromPdfBase64,
+  parseUploadedDocument,
+  suggestLensesForDocument,
+} from '../lib/documentParser';
 import { buildGitHubCatalogSnippet } from '../lib/vaultDb';
 import {
   CustomClause,
@@ -53,20 +62,23 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [extractingDocId, setExtractingDocId] = useState<string | null>(null);
   const [copiedGithubId, setCopiedGithubId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [batchIndexStatus, setBatchIndexStatus] = useState<string | null>(null);
+  const [batchIndexing, setBatchIndexing] = useState(false);
 
   const [title, setTitle] = useState('');
   const [authority, setAuthority] = useState('');
   const [category, setCategory] = useState<VaultCategory>('Govt Notification / Circular');
   const [contentText, setContentText] = useState('');
-  const [pdfData, setPdfData] = useState<{
-    base64: string;
-    fileName: string;
-    mimeType: string;
-    size: number;
-  } | null>(null);
-  const [selectedLenses, setSelectedLenses] = useState<LensId[]>(['tender-audit']);
+  const [parsedFile, setParsedFile] = useState<ParsedUploadedDocument | null>(null);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [selectedLenses, setSelectedLenses] = useState<LensId[]>([]);
   const [autoApply, setAutoApply] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  const unindexedPdfDocs = useMemo(
+    () => documents.filter((d) => Boolean(d.pdfBase64) && !d.contentText?.trim()),
+    [documents]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -83,28 +95,91 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   const toggleFormLens = (id: LensId) => {
     setSelectedLenses((prev) =>
-      prev.includes(id) ? (prev.length > 1 ? prev.filter((x) => x !== id) : prev) : [...prev, id]
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
 
-  const handlePickPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePickDocument = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setActionError(null);
+    setParsingFile(true);
     try {
-      const parsed = await pdfFileToBase64(file);
-      setPdfData({
-        base64: parsed.base64,
-        fileName: parsed.fileName,
-        mimeType: parsed.mimeType,
-        size: file.size,
-      });
-      if (!title.trim()) {
-        setTitle(file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' '));
+      const parsed = await parseUploadedDocument(file);
+      setParsedFile(parsed);
+      const cleanTitle =
+        title.trim() ||
+        file.name.replace(/\.(pdf|docx|xlsx|csv|txt|md)$/i, '').replace(/[_-]+/g, ' ').trim();
+      if (!title.trim() && cleanTitle) {
+        setTitle(cleanTitle);
+      }
+      if (parsed.extractedText) {
+        setContentText(parsed.extractedText);
+      }
+      if (selectedLenses.length === 0) {
+        const suggested = suggestLensesForDocument(cleanTitle, parsed.extractedText);
+        if (suggested.length > 0) {
+          setSelectedLenses(suggested);
+        }
+      }
+      if (parsed.isScannedPdf && !parsed.pdfBase64 && !parsed.extractedText) {
+        setActionError(
+          `Scanned PDF "${parsed.fileName}" has no selectable text layer and exceeds 10 MB. Paste key statutory clauses below or upload a compressed/OCR copy.`
+        );
       }
     } catch (err: any) {
-      setActionError(err?.message || 'Could not load PDF file.');
+      setActionError(err?.message || 'Could not parse uploaded file.');
+    } finally {
+      setParsingFile(false);
+    }
+  };
+
+  const handleAutoSuggestLenses = () => {
+    const suggested = suggestLensesForDocument(title, contentText);
+    if (suggested.length > 0) {
+      setSelectedLenses(suggested);
+      setActionError(null);
+    } else {
+      setActionError('No automatic lens match found from title/text — tap the relevant beat lens(es) below.');
+    }
+  };
+
+  const handleBatchIndexAllPdfs = async () => {
+    if (unindexedPdfDocs.length === 0 || batchIndexing) return;
+    setBatchIndexing(true);
+    setActionError(null);
+    let indexedCount = 0;
+    let scannedCount = 0;
+
+    try {
+      for (let i = 0; i < unindexedPdfDocs.length; i++) {
+        const doc = unindexedPdfDocs[i];
+        setBatchIndexStatus(`Indexing ${i + 1} of ${unindexedPdfDocs.length}: ${doc.title}...`);
+        if (!doc.pdfBase64) continue;
+        try {
+          const extracted = await extractTextFromPdfBase64(doc.pdfBase64);
+          if (extracted.text) {
+            await onUpdateDocument({
+              ...doc,
+              contentText: extracted.text,
+              pdfBase64: extracted.isScannedPdf ? doc.pdfBase64 : undefined,
+            });
+            indexedCount++;
+          } else {
+            scannedCount++;
+          }
+        } catch {
+          scannedCount++;
+        }
+      }
+      setBatchIndexStatus(
+        `Indexed ${indexedCount} PDF${indexedCount === 1 ? '' : 's'} into fast searchable text${
+          scannedCount > 0 ? ` (${scannedCount} image-only scanned PDF${scannedCount === 1 ? '' : 's'} left as binary fallback)` : ''
+        }.`
+      );
+    } finally {
+      setBatchIndexing(false);
     }
   };
 
@@ -114,25 +189,32 @@ export const VaultView: React.FC<VaultViewProps> = ({
       setActionError('Enter a document title.');
       return;
     }
-    if (!pdfData && !contentText.trim()) {
-      setActionError('Upload a PDF or paste the notification/Act/tender text.');
+    if (!parsedFile?.pdfBase64 && !contentText.trim()) {
+      setActionError('Upload a PDF, Word, Excel, CSV, or Text file — or paste the clauses below.');
+      return;
+    }
+    if (selectedLenses.length === 0) {
+      setActionError('Select at least one investigative lens for this document before saving.');
       return;
     }
 
     setSaving(true);
     setActionError(null);
     try {
+      const trimmedText = contentText.trim();
       const newDoc: VaultDocument = {
         id: `user-${Date.now()}`,
         title: title.trim(),
         category,
         authority: authority.trim() || 'Uploaded Reference Document',
         source: 'user-uploaded',
-        fileName: pdfData?.fileName || `${title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`,
-        mimeType: pdfData?.mimeType || 'text/markdown',
-        contentText: contentText.trim() || undefined,
-        pdfBase64: pdfData?.base64,
-        fileSizeBytes: pdfData?.size,
+        fileName:
+          parsedFile?.fileName || `${title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`,
+        mimeType: parsedFile?.mimeType || 'text/markdown',
+        contentText: trimmedText || undefined,
+        // Never keep multi-MB raw PDF base64 when searchable text was extracted
+        pdfBase64: trimmedText ? undefined : parsedFile?.pdfBase64,
+        fileSizeBytes: parsedFile?.fileSizeBytes,
         assignedLenses: selectedLenses,
         autoApply,
         extractedClauses: [],
@@ -142,8 +224,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
       setTitle('');
       setAuthority('');
       setContentText('');
-      setPdfData(null);
-      setSelectedLenses(['tender-audit']);
+      setParsedFile(null);
+      setSelectedLenses([]);
       setAutoApply(true);
       setShowAddForm(false);
     } catch (err: any) {
@@ -157,19 +239,43 @@ export const VaultView: React.FC<VaultViewProps> = ({
     setExtractingDocId(doc.id);
     setActionError(null);
     try {
-      const primaryLens = LENS_MAP[doc.assignedLenses[0] || 'tender-audit'];
+      let workingDoc = doc;
+      if (!workingDoc.contentText?.trim() && workingDoc.pdfBase64) {
+        try {
+          const extracted = await extractTextFromPdfBase64(workingDoc.pdfBase64);
+          if (extracted.text) {
+            workingDoc = {
+              ...workingDoc,
+              contentText: extracted.text,
+              pdfBase64: extracted.isScannedPdf ? workingDoc.pdfBase64 : undefined,
+            };
+            await onUpdateDocument(workingDoc);
+          }
+        } catch {
+          // Proceed with binary PDF fallback
+        }
+      }
+
+      const primaryLens = LENS_MAP[workingDoc.assignedLenses[0] || 'tender-audit'];
+      const payloadDoc = workingDoc.contentText?.trim()
+        ? {
+            fileName: workingDoc.fileName,
+            mimeType: workingDoc.mimeType,
+            pastedText: workingDoc.contentText,
+          }
+        : {
+            fileName: workingDoc.fileName,
+            mimeType: workingDoc.mimeType,
+            base64: workingDoc.pdfBase64,
+          };
+
       const data = await postJson<{ clauses?: CustomClause[] }>('/api/extract-clauses', {
-        document: {
-          fileName: doc.fileName,
-          mimeType: doc.mimeType,
-          base64: doc.pdfBase64,
-          pastedText: doc.contentText,
-        },
+        document: payloadDoc,
         lensTitle: primaryLens.title,
-        legalFramework: doc.authority,
+        legalFramework: workingDoc.authority,
       });
       const extractedClauses: CustomClause[] = data.clauses || [];
-      await onUpdateDocument({ ...doc, extractedClauses });
+      await onUpdateDocument({ ...workingDoc, extractedClauses });
     } catch (err: any) {
       setActionError(err?.message || 'Clause extraction failed.');
     } finally {
@@ -230,6 +336,42 @@ export const VaultView: React.FC<VaultViewProps> = ({
         </button>
       </div>
 
+      {unindexedPdfDocs.length > 0 && (
+        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 text-xs">
+            <p className="font-semibold text-amber-950 dark:text-amber-200">
+              {unindexedPdfDocs.length} existing PDF{unindexedPdfDocs.length === 1 ? '' : 's'} stored as raw binary files
+            </p>
+            <p className="text-amber-900/80 dark:text-amber-300/85 leading-relaxed">
+              Index them locally once into compact searchable text so inspections stay fast and never hit upload size limits — even with 15+ Acts active.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={batchIndexing}
+            onClick={handleBatchIndexAllPdfs}
+            className="min-h-[42px] px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:bg-red-700 dark:hover:bg-red-500 dark:hover:text-white disabled:opacity-50 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {batchIndexing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <RefreshCw className="w-4 h-4" />
+            )}
+            <span>
+              {batchIndexing
+                ? 'Indexing Locally...'
+                : `Index All Unindexed PDFs (${unindexedPdfDocs.length})`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {batchIndexStatus && (
+        <div className="p-3.5 rounded-lg border border-emerald-300 dark:border-emerald-900 bg-white dark:bg-slate-900 text-xs text-emerald-800 dark:text-emerald-300">
+          {batchIndexStatus}
+        </div>
+      )}
+
       {actionError && (
         <div className="p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-white dark:bg-slate-900 text-xs text-red-700 dark:text-red-400">
           {actionError}
@@ -244,24 +386,65 @@ export const VaultView: React.FC<VaultViewProps> = ({
           <input
             ref={pdfInputRef}
             type="file"
-            accept="application/pdf"
-            onChange={handlePickPdf}
+            accept={SUPPORTED_DOCUMENT_ACCEPT}
+            onChange={handlePickDocument}
             className="hidden"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-50">
-              Add Permanent Reference to Vault
-            </h2>
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-50">
+                Add Permanent Reference to Vault
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Supports PDF, Word (.docx), Excel (.xlsx), CSV (.csv), Text (.txt), and Markdown (.md) — indexed locally in your browser.
+              </p>
+            </div>
             <button
               type="button"
+              disabled={parsingFile}
               onClick={() => pdfInputRef.current?.click()}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-slate-900 dark:hover:border-slate-400 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-slate-900 dark:hover:border-slate-400 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <FileUp className="w-4 h-4" />
-              <span>{pdfData ? `PDF: ${pdfData.fileName}` : 'Attach PDF (up to 20 MB)'}</span>
+              {parsingFile ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileUp className="w-4 h-4" />
+              )}
+              <span>
+                {parsingFile
+                  ? 'Indexing File Locally...'
+                  : parsedFile
+                    ? `${parsedFile.formatLabel}: ${parsedFile.fileName}`
+                    : 'Upload PDF / Word / Excel / CSV / TXT'}
+              </span>
             </button>
           </div>
+
+          {parsedFile && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[11px]">
+                {parsedFile.formatLabel}
+                {parsedFile.pageOrSheetCount
+                  ? ` · ${parsedFile.pageOrSheetCount} ${parsedFile.formatLabel === 'Excel (.xlsx)' ? 'sheets' : 'pages'}`
+                  : ''}
+                {parsedFile.extractedText
+                  ? ` · ${Math.max(1, Math.round(parsedFile.extractedText.length / 1024))} KB indexed text`
+                  : ' · Image-only scanned PDF fallback'}
+                {parsedFile.truncated ? ' (trimmed to fit browser index cap)' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setParsedFile(null);
+                  setContentText('');
+                }}
+                className="text-[11px] font-medium text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+              >
+                Clear file
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
@@ -308,21 +491,42 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
           <div>
             <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Key Clauses / Notification Text {pdfData ? '(optional summary alongside PDF)' : ''}
+              Indexed Text / Key Clauses {parsedFile ? '(auto-extracted — you may edit or trim before saving)' : ''}
             </label>
             <textarea
-              rows={4}
+              rows={5}
               value={contentText}
               onChange={(e) => setContentText(e.target.value)}
-              placeholder="Paste the universal tender terms, statutory sections, or circular rules here..."
+              placeholder="Upload a PDF, Word, Excel, CSV, or TXT file above to extract clauses automatically — or paste statutory sections and tender terms directly here..."
               className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 leading-relaxed resize-y"
             />
           </div>
 
           <div>
-            <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-2">
-              Assign to Investigative Lenses (tap to select one or more):
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                Assign to Investigative Lenses ({selectedLenses.length} selected — pin only to relevant beats):
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAutoSuggestLenses}
+                  className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:text-red-700 dark:hover:text-red-400 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Auto-Suggest</span>
+                </button>
+                {selectedLenses.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLenses([])}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {LENSES.map((lens) => {
                 const picked = selectedLenses.includes(lens.id);
@@ -437,14 +641,21 @@ export const VaultView: React.FC<VaultViewProps> = ({
                     <span className="font-mono">
                       {doc.source === 'github-repo' ? 'Hosted in GitHub Repo' : 'Saved on Device (IndexedDB)'}
                     </span>
-                    {doc.pdfBase64 && (
+                    {doc.contentText?.trim() ? (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono">
-                          PDF {doc.fileSizeBytes ? `(${(doc.fileSizeBytes / 1024 / 1024).toFixed(1)} MB)` : ''}
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                          Indexed Text ({Math.max(1, Math.round(doc.contentText.length / 1024))} KB)
                         </span>
                       </>
-                    )}
+                    ) : doc.pdfBase64 ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-amber-700 dark:text-amber-400">
+                          Raw PDF {doc.fileSizeBytes ? `(${(doc.fileSizeBytes / 1024 / 1024).toFixed(1)} MB)` : ''} · Needs Indexing
+                        </span>
+                      </>
+                    ) : null}
                   </div>
 
                   <h3 className="font-display text-base sm:text-lg font-semibold text-slate-950 dark:text-white leading-snug">

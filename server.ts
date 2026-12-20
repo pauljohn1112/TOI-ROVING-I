@@ -15,8 +15,26 @@ const DECISIONS_MODEL = 'gemini-decision-2';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/flac',
+]);
 const MAX_BASE64_MEDIA_CHARS = 35_000_000;
+const MAX_BASE64_AUDIO_CHARS = 22_000_000;
 const MAX_BASE64_PDF_CHARS = 28_000_000;
+const MAX_VAULT_TEXT_DOCS = 20;
+const MAX_TOTAL_VAULT_TEXT_CHARS = 64_000;
+const MAX_VAULT_BINARY_PDFS = 2;
+const MAX_TOTAL_VAULT_PDF_BASE64_CHARS = 10_000_000;
 
 function isAllowedMediaMime(mime: unknown, kind: unknown): boolean {
   if (typeof mime !== 'string') return false;
@@ -25,6 +43,15 @@ function isAllowedMediaMime(mime: unknown, kind: unknown): boolean {
     return ALLOWED_VIDEO_MIMES.has(normalized);
   }
   return ALLOWED_IMAGE_MIMES.has(normalized);
+}
+
+function normalizeAllowedAudioMime(mime: unknown): string | null {
+  if (typeof mime !== 'string') return null;
+  const normalized = mime.split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_AUDIO_MIMES.has(normalized)) return null;
+  if (normalized === 'audio/m4a' || normalized === 'audio/x-m4a') return 'audio/mp4';
+  if (normalized === 'audio/x-wav') return 'audio/wav';
+  return normalized;
 }
 
 function clampString(value: unknown, maxLen: number): string {
@@ -39,16 +66,31 @@ function createInteractionsClient(apiKey: string) {
   return new GoogleGenAI({ apiKey });
 }
 
-function createDecisionsClient(apiKey: string) {
-  return new GoogleGenAI({
-    apiKey,
-    apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
+let cachedV1BetaKey: string | undefined;
+let cachedV1BetaClient: GoogleGenAI | null = null;
+
+function getV1BetaClient(apiKey: string): GoogleGenAI {
+  if (!cachedV1BetaClient || cachedV1BetaKey !== apiKey) {
+    cachedV1BetaKey = apiKey;
+    cachedV1BetaClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
       },
-    },
-  });
+    });
+  }
+  return cachedV1BetaClient;
+}
+
+function createDecisionsClient(apiKey: string) {
+  return getV1BetaClient(apiKey);
+}
+
+function createAudioClient(apiKey: string) {
+  return getV1BetaClient(apiKey);
 }
 
 async function createInteractionWithFallback(
@@ -133,29 +175,57 @@ function buildMultimodalBlocks(payload: {
   blocks.push({ type: 'text', text: payload.contextText + '\n' });
 
   if (Array.isArray(payload.vaultDocuments) && payload.vaultDocuments.length > 0) {
+    const textDocs = payload.vaultDocuments
+      .filter((vdoc) => typeof vdoc?.contentText === 'string' && vdoc.contentText.trim().length > 0)
+      .slice(0, MAX_VAULT_TEXT_DOCS);
+
+    const perDocCharBudget =
+      textDocs.length > 0
+        ? Math.min(8000, Math.max(2500, Math.floor(MAX_TOTAL_VAULT_TEXT_CHARS / textDocs.length)))
+        : 8000;
+
     const textVaultParts: string[] = [];
-    for (const vdoc of payload.vaultDocuments.slice(0, 6)) {
-      if (vdoc.contentText?.trim()) {
-        textVaultParts.push(
-          `[PERMANENT VAULT REFERENCE — ${vdoc.category || 'Rulebook'}: ${vdoc.title}${vdoc.authority ? ` (${vdoc.authority})` : ''}]\n${vdoc.contentText.trim().slice(0, 8000)}`
-        );
-      }
-      if (vdoc.pdfBase64 && vdoc.mimeType === 'application/pdf') {
-        blocks.push({
-          type: 'text',
-          text: `\nPermanent Vault PDF Attached: ${vdoc.title} (${vdoc.authority || vdoc.category || 'Official Reference'}):\n`,
-        });
-        blocks.push({
-          type: 'document',
-          data: vdoc.pdfBase64,
-          mime_type: 'application/pdf',
-        });
-      }
+    for (const vdoc of textDocs) {
+      const title = clampString(vdoc.title, 180) || 'Vault Reference';
+      const category = clampString(vdoc.category, 80) || 'Rulebook';
+      const authority = clampString(vdoc.authority, 140);
+      const excerpt = vdoc.contentText!.trim().slice(0, perDocCharBudget);
+      textVaultParts.push(
+        `[PERMANENT VAULT REFERENCE — ${category}: ${title}${authority ? ` (${authority})` : ''}]\n${excerpt}`
+      );
     }
+
     if (textVaultParts.length > 0) {
       blocks.push({
         type: 'text',
-        text: `\n=== PERMANENT VAULT LAWS, NOTIFICATIONS & UNIVERSAL TENDER BASELINES ===\nApply all universal clauses below alongside any site-specific tender uploaded for this inspection:\n\n${textVaultParts.join('\n\n')}\n`,
+        text: `\n=== PERMANENT VAULT LAWS, NOTIFICATIONS & UNIVERSAL TENDER BASELINES (${textVaultParts.length} active) ===\nApply all relevant statutory clauses and universal tender conditions below alongside any site-specific tender uploaded for this inspection:\n\n${textVaultParts.join('\n\n')}\n`,
+      });
+    }
+
+    // Binary PDF fallback is strictly limited to scanned PDFs without extracted text (max 2 docs / ~7.5 MB total)
+    const binaryPdfDocs = payload.vaultDocuments.filter(
+      (vdoc) =>
+        (!vdoc?.contentText || !vdoc.contentText.trim()) &&
+        typeof vdoc?.pdfBase64 === 'string' &&
+        vdoc.pdfBase64.length > 0 &&
+        vdoc.mimeType === 'application/pdf'
+    );
+
+    let attachedBinaryCount = 0;
+    let totalBinaryChars = 0;
+    for (const vdoc of binaryPdfDocs) {
+      if (attachedBinaryCount >= MAX_VAULT_BINARY_PDFS) break;
+      if (totalBinaryChars + vdoc.pdfBase64!.length > MAX_TOTAL_VAULT_PDF_BASE64_CHARS) continue;
+      attachedBinaryCount++;
+      totalBinaryChars += vdoc.pdfBase64!.length;
+      blocks.push({
+        type: 'text',
+        text: `\nPermanent Vault Scanned PDF Attached: ${clampString(vdoc.title, 180)} (${clampString(vdoc.authority || vdoc.category, 140) || 'Official Reference'}):\n`,
+      });
+      blocks.push({
+        type: 'document',
+        data: vdoc.pdfBase64,
+        mime_type: 'application/pdf',
       });
     }
   }
@@ -349,7 +419,7 @@ async function startServer() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(self)');
     const normalizedPath = req.path.toLowerCase();
     if (
       normalizedPath === '/server.ts' ||
@@ -398,9 +468,8 @@ async function startServer() {
       ];
 
       if (document.pastedText?.trim()) {
-        blocks.push({ type: 'text', text: document.pastedText.trim().slice(0, 30000) });
-      }
-      if (document.base64 && document.mimeType === 'application/pdf') {
+        blocks.push({ type: 'text', text: document.pastedText.trim().slice(0, 45000) });
+      } else if (document.base64 && document.mimeType === 'application/pdf') {
         blocks.push({
           type: 'document',
           data: document.base64,
@@ -555,10 +624,10 @@ async function startServer() {
         document,
         vaultDocuments,
         contextText: [
-          `Field Inspection Evidence for: ${lens.title}`,
-          `Framework: ${lens.legalFramework}`,
-          locationLabel ? `Location: ${locationLabel}` : '',
-          reporterNotes ? `Reporter Notes: ${reporterNotes}` : '',
+          `Field Inspection Evidence for: ${safeLensTitle}`,
+          safeLegalFramework ? `Framework: ${safeLegalFramework}` : '',
+          safeLocation ? `Location: ${safeLocation}` : '',
+          safeNotes ? `Reporter Notes: ${safeNotes}` : '',
         ]
           .filter(Boolean)
           .join('\n'),
@@ -769,6 +838,506 @@ async function startServer() {
     }
   });
 
+  // 4. Fact-Check Desk: Google Fact Check Tools Claim Search API + Live Google Search Grounding
+  app.post('/api/fact-check', async (req, res): Promise<any> => {
+    try {
+      const apiKey = getApiKey();
+      const query = clampString(req.body?.query, 500);
+      if (!query) {
+        return res.status(400).json({ error: 'Enter a claim, viral quote, or official statement to verify.' });
+      }
+      const rawLang = clampString(req.body?.languageCode, 10);
+      const languageCode = /^[a-z]{2}(-[A-Z]{2})?$/.test(rawLang) ? rawLang : 'en';
+      const explorerUrl = `https://toolbox.google.com/factcheck/explorer/search/${encodeURIComponent(query)};hl=${encodeURIComponent(languageCode.slice(0, 2))}`;
+
+      const factCheckApiKey = process.env.GOOGLE_FACT_CHECK_API_KEY || apiKey;
+      let claimReviews: Array<{
+        text: string;
+        claimant?: string;
+        claimDate?: string;
+        publisher: string;
+        rating: string;
+        title?: string;
+        url?: string;
+        reviewDate?: string;
+      }> = [];
+      let claimSearchSource: 'google_fact_check_api' | 'unavailable' = 'unavailable';
+      let claimSearchNotice: string | undefined;
+
+      // 4A. Query official Google Fact Check Tools Claim Search API if key is available
+      if (factCheckApiKey) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7000);
+          const url = new URL('https://factchecktools.googleapis.com/v1alpha1/claims:search');
+          url.searchParams.set('query', query);
+          url.searchParams.set('pageSize', '8');
+          if (languageCode) url.searchParams.set('languageCode', languageCode);
+          url.searchParams.set('key', factCheckApiKey);
+
+          const fcResp = await fetch(url.toString(), { signal: controller.signal });
+          clearTimeout(timer);
+
+          if (fcResp.ok) {
+            const fcData: any = await fcResp.json();
+            claimSearchSource = 'google_fact_check_api';
+            if (Array.isArray(fcData?.claims)) {
+              for (const claim of fcData.claims.slice(0, 8)) {
+                const reviews = Array.isArray(claim?.claimReview) ? claim.claimReview : [];
+                for (const r of reviews.slice(0, 2)) {
+                  const safeUrl = typeof r?.url === 'string' && /^https?:\/\//i.test(r.url) ? r.url : undefined;
+                  claimReviews.push({
+                    text: String(claim?.text || query),
+                    claimant: claim?.claimant ? String(claim.claimant) : undefined,
+                    claimDate: claim?.claimDate ? String(claim.claimDate) : undefined,
+                    publisher: String(r?.publisher?.name || r?.publisher?.site || 'Verified Fact-Checker'),
+                    rating: String(r?.textualRating || 'Reviewed'),
+                    title: r?.title ? String(r.title) : undefined,
+                    url: safeUrl,
+                    reviewDate: r?.reviewDate ? String(r.reviewDate) : undefined,
+                  });
+                }
+              }
+            }
+          } else {
+            claimSearchNotice =
+              'Google Fact Check Tools API is not enabled on the current API key project; showing live Google Search fact-check grounding and direct Explorer link instead.';
+          }
+        } catch {
+          claimSearchNotice =
+            'Google Fact Check Tools API did not respond in time; showing live Google Search fact-check grounding instead.';
+        }
+      }
+
+      // 4B. Live Google Search Grounding across Indian & global fact-checkers + official records
+      let groundedSummary = '';
+      let groundingMode: 'live_google_search' | 'verification_guide_only' = 'live_google_search';
+      let groundingNotice: string | undefined;
+      const groundedSources: Array<{ title: string; url: string }> = [];
+
+      const quickDeskLinks = [
+        {
+          title: 'Google Fact Check Explorer (Global + Indian ClaimReview)',
+          url: explorerUrl,
+        },
+        {
+          title: 'Search Alt News for this claim',
+          url: `https://www.google.com/search?q=${encodeURIComponent(`site:altnews.in ${query}`)}`,
+        },
+        {
+          title: 'Search BOOM Live for this claim',
+          url: `https://www.google.com/search?q=${encodeURIComponent(`site:boomlive.in ${query}`)}`,
+        },
+        {
+          title: 'Search PIB Fact Check & Govt Releases',
+          url: `https://www.google.com/search?q=${encodeURIComponent(`site:pib.gov.in ${query}`)}`,
+        },
+        {
+          title: 'Search PTI Fact Check & Factly',
+          url: `https://www.google.com/search?q=${encodeURIComponent(`(site:ptinews.com/fact-detail OR site:factly.in) ${query}`)}`,
+        },
+      ];
+
+      if (apiKey) {
+        const ai = createInteractionsClient(apiKey);
+        try {
+          const interaction = await Promise.race([
+            ai.interactions.create({
+              model: PRIMARY_INTERACTIONS_MODEL,
+              input: `Fact-check this claim for an Indian investigative journalist: "${query}"\n\nSearch reputable Indian and international fact-checkers (Alt News, Boom Live, Factly, PTI Fact Check, Vishvas News, PIB Fact Check, Reuters, AFP) and official government notifications/records. Provide:\n1. Current Verification Status (Verified / Misleading / False / Unverified)\n2. Concise 3–4 sentence evidence-backed explanation citing exact dates, agencies, or official numbers.\n3. Two quick primary-source corroboration steps the reporter should perform before publishing.`,
+              tools: [{ type: 'google_search' }],
+              generation_config: { thinking_level: 'low' },
+              system_instruction:
+                'You are a strict newsroom fact-checking editor. Rely strictly on live search results. Never fabricate ratings, URLs, or quotes. If no authoritative debunk or official confirmation exists, state "Unverified — Primary Corroboration Required".',
+              store: false,
+            } as any),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('429 Search grounding timed out / rate-limited')), 10000)
+            ),
+          ]);
+
+          groundedSummary = (interaction.output_text || '').trim();
+
+          const seenUrls = new Set<string>();
+          for (const step of (interaction as any).steps || []) {
+            if (step?.type === 'google_search_result' && Array.isArray(step.result)) {
+              for (const item of step.result) {
+                const u = item?.url || item?.uri;
+                if (typeof u === 'string' && /^https?:\/\//i.test(u) && !seenUrls.has(u)) {
+                  seenUrls.add(u);
+                  groundedSources.push({
+                    title: String(item?.title || u).slice(0, 140),
+                    url: u,
+                  });
+                }
+              }
+            }
+          }
+        } catch (groundErr: any) {
+          console.warn('[Backend] /api/fact-check search grounding error:', groundErr?.message);
+          groundingMode = 'verification_guide_only';
+          const isQuota =
+            groundErr?.status === 429 || /429|quota|rate-limit/i.test(String(groundErr?.message || ''));
+          groundingNotice = isQuota
+            ? 'Live Google Search Grounding quota is currently exhausted on this API key. Showing a structured primary-source verification checklist and direct fact-checker search links below (do not publish without clicking a primary source).'
+            : 'Live Google Search Grounding was temporarily unavailable. Showing a primary-source verification checklist and direct fact-checker search links below.';
+
+          // Generate a fast, honest verification checklist (never fabricates a True/False verdict)
+          try {
+            const { interaction: guideResp } = await createInteractionWithFallback(ai, {
+              input: `Claim to verify: "${query}"\n\nLive web search is unavailable right now. Do NOT guess whether this claim is true or false. Instead, give an Indian investigative journalist a crisp 4-point primary-source verification plan: (1) Which exact Indian ministry, regulator, Gazette, or official database would confirm/refute this claim, (2) What specific circular/notification number or date to check, (3) Red-flag phrasing or common misinformation angle in this claim, and (4) Two exact questions to put to the official spokesperson.`,
+              generation_config: { thinking_level: 'low' },
+              system_instruction:
+                'You are an investigative newsroom verification editor. Because live web search is unavailable, explicitly state "Verification Status: Unverified (Manual Primary-Source Check Required)" and never invent dates, links, or debunk outcomes.',
+              store: false,
+            });
+            groundedSummary = (guideResp.output_text || '').trim();
+          } catch {
+            groundedSummary =
+              'Verification Status: Unverified — use the direct Google Fact Check Explorer, Alt News, BOOM Live, and PIB Fact Check links below to verify primary records before publishing.';
+          }
+        }
+      }
+
+      return res.json({
+        query,
+        explorerUrl,
+        claimSearchSource,
+        claimSearchNotice,
+        claimReviews,
+        groundingMode,
+        groundingNotice,
+        groundedSummary,
+        groundedSources: groundedSources.slice(0, 8),
+        quickDeskLinks,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      console.error('[Backend] /api/fact-check error:', error);
+      return res.status(500).json({ error: error?.message || 'Fact-check query failed.' });
+    }
+  });
+
+  // 5. Field Audio & Press-Briefing Transcriber (Hindi / English / Regional via gemini-3.5-transcribe)
+  app.post('/api/transcribe-audio', async (req, res): Promise<any> => {
+    try {
+      const apiKey = getApiKey();
+      if (!apiKey) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+        });
+      }
+
+      const { audio, languageHint, contextNotes } = req.body || {};
+      const safeMime = normalizeAllowedAudioMime(audio?.mimeType);
+      if (!audio?.base64 || typeof audio.base64 !== 'string' || !safeMime) {
+        return res.status(400).json({
+          error: 'Upload or record a supported audio clip (MP3, WAV, M4A, WebM, OGG, AAC, or FLAC).',
+        });
+      }
+      if (audio.base64.length > MAX_BASE64_AUDIO_CHARS) {
+        return res.status(413).json({
+          error: 'Audio clip exceeds the 16 MB limit. Please upload a shorter segment.',
+        });
+      }
+
+      const safeLangHint = clampString(languageHint, 80);
+      const safeContext = clampString(contextNotes, 600);
+
+      // Dedicated v1beta audio client for gemini-3.5-transcribe
+      const audioAi = createAudioClient(apiKey);
+      const transcribeResp = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          {
+            type: 'audio',
+            data: audio.base64,
+            mime_type: safeMime,
+          },
+          {
+            type: 'text',
+            text: `Transcribe this field audio accurately verbatim with speaker labels (Speaker 1, Speaker 2, etc.) whenever speakers change.${
+              safeLangHint ? ` Language hint: ${safeLangHint}.` : ' Auto-detect English, Hindi, Hinglish, or Indian regional languages.'
+            }${safeContext ? ` Context: ${safeContext}` : ''}`,
+          },
+        ],
+        store: false,
+      } as any);
+
+      const transcript = (transcribeResp.output_text || '').trim();
+      if (!transcript) {
+        return res.status(422).json({
+          error: 'No intelligible speech was detected in the audio recording.',
+        });
+      }
+
+      // Structured editorial extraction (English translation + verifiable claims + follow-ups)
+      const ai = createInteractionsClient(apiKey);
+      const { interaction: analysisInteraction } = await createInteractionWithFallback(ai, {
+        input: `Field Transcript:\n${transcript.slice(0, 35000)}${safeContext ? `\n\nReporter Context: ${safeContext}` : ''}`,
+        generation_config: { thinking_level: 'low' },
+        system_instruction:
+          'You are an investigative newsroom desk editor. Analyze the verbatim interview/briefing transcript. If it contains Hindi or Indian regional speech, provide a clean English translation. Extract exact verifiable claims (dates, budget figures, agency names, promises, denials) and pointed follow-up questions.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              detectedLanguages: { type: 'string' },
+              englishTranslation: {
+                type: 'string',
+                description: 'Full accurate English translation if non-English/Hinglish, or concise cleaned English summary if already English.',
+              },
+              verifiableClaims: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    speaker: { type: 'string' },
+                    claim: { type: 'string' },
+                    verificationAngle: { type: 'string' },
+                  },
+                  required: ['speaker', 'claim', 'verificationAngle'],
+                },
+              },
+              followUpQuestions: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['detectedLanguages', 'englishTranslation', 'verifiableClaims', 'followUpQuestions'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson(analysisInteraction.output_text || '{}');
+
+      return res.json({
+        transcript,
+        detectedLanguages: String(parsed.detectedLanguages || safeLangHint || 'Auto-detected'),
+        englishTranslation: String(parsed.englishTranslation || ''),
+        verifiableClaims: Array.isArray(parsed.verifiableClaims) ? parsed.verifiableClaims.slice(0, 10) : [],
+        followUpQuestions: Array.isArray(parsed.followUpQuestions) ? parsed.followUpQuestions.slice(0, 5) : [],
+        transcribedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      console.error('[Backend] /api/transcribe-audio error:', error);
+      return res.status(500).json({ error: error?.message || 'Audio transcription failed.' });
+    }
+  });
+
+  // 6. BOQ & Tender Rate Anomaly Auditor (Excel / CSV / PDF extracted BOQ tables)
+  app.post('/api/audit-boq', async (req, res): Promise<any> => {
+    try {
+      const apiKey = getApiKey();
+      if (!apiKey) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+        });
+      }
+
+      const boqText = clampString(req.body?.boqText, 55_000);
+      if (!boqText || boqText.length < 25) {
+        return res.status(400).json({
+          error: 'Upload an Excel (.xlsx), CSV, Word, or PDF BOQ/tender file or paste BOQ line items to audit.',
+        });
+      }
+
+      const fileName = clampString(req.body?.fileName, 160) || 'Uploaded BOQ';
+      const projectType = clampString(req.body?.projectType, 120) || 'Public Works / Municipal Tender';
+      const stateOrCity = clampString(req.body?.stateOrCity, 120);
+
+      const ai = createInteractionsClient(apiKey);
+      const { interaction } = await createInteractionWithFallback(ai, {
+        input: `Audit this Indian public-works Bill of Quantities (BOQ) / Tender Schedule.\nFile: ${fileName}\nProject Type: ${projectType}${stateOrCity ? `\nState/City: ${stateOrCity}` : ''}\n\nBOQ / Tender Data:\n${boqText}`,
+        generation_config: { thinking_level: 'low' },
+        system_instruction:
+          'You are a forensic public-procurement auditor specializing in Indian CPWD DSR, MoRTH, CVC procurement guidelines, and GFR 2017. Inspect the BOQ strictly for: (1) inflated or outlier unit rates vs typical Indian PWD/CPWD DSR ranges, (2) split-tender or duplicated line items designed to bypass approval thresholds, (3) arithmetic mismatches (qty × rate ≠ amount), (4) vague lump-sum items lacking measurable specs, and (5) missing quality testing / Defect Liability Period / retention clauses. Never invent line items that do not appear in the provided BOQ.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              overallRisk: {
+                type: 'string',
+                enum: ['high_risk', 'moderate_risk', 'needs_verification', 'routine'],
+              },
+              summary: { type: 'string' },
+              anomalies: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    itemRef: { type: 'string' },
+                    itemDescription: { type: 'string' },
+                    category: {
+                      type: 'string',
+                      enum: [
+                        'rate_outlier',
+                        'split_tender_duplicate',
+                        'arithmetic_mismatch',
+                        'missing_clause',
+                        'vague_specification',
+                      ],
+                    },
+                    severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+                    quotedValue: { type: 'string' },
+                    benchmarkReference: { type: 'string' },
+                    explanation: { type: 'string' },
+                    rtiQuestion: { type: 'string' },
+                  },
+                  required: [
+                    'itemRef',
+                    'itemDescription',
+                    'category',
+                    'severity',
+                    'quotedValue',
+                    'benchmarkReference',
+                    'explanation',
+                    'rtiQuestion',
+                  ],
+                },
+              },
+              missingStandardSafeguards: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              auditQuestions: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['overallRisk', 'summary', 'anomalies', 'missingStandardSafeguards', 'auditQuestions'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson(interaction.output_text || '{}');
+      return res.json({
+        ...parsed,
+        fileName,
+        auditedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      console.error('[Backend] /api/audit-boq error:', error);
+      return res.status(500).json({ error: error?.message || 'BOQ anomaly audit failed.' });
+    }
+  });
+
+  // 7. Bilingual Gazette & Vernacular OCR Translator (Hindi / Regional PDFs & Scans -> English Vault Entry)
+  app.post('/api/translate-gazette', async (req, res): Promise<any> => {
+    try {
+      const apiKey = getApiKey();
+      if (!apiKey) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+        });
+      }
+
+      const { document, sourceLanguage } = req.body || {};
+      const pastedText = clampString(document?.pastedText, 45_000);
+      const hasBinary = typeof document?.base64 === 'string' && document.base64.length > 0;
+
+      if (!pastedText && !hasBinary) {
+        return res.status(400).json({
+          error: 'Upload a scanned Gazette PDF/photo or paste regional-language notification text.',
+        });
+      }
+
+      const blocks: any[] = [
+        {
+          type: 'text',
+          text: `OCR and translate this Indian official Gazette, government circular, municipal order, or statutory notification into crisp legal-journalism English.${
+            sourceLanguage ? ` Expected source language: ${clampString(sourceLanguage, 60)}.` : ' Auto-detect Hindi, Marathi, Tamil, Telugu, Kannada, Bengali, Gujarati, Malayalam, Punjabi, or Urdu.'
+          } Preserve exact section numbers, notification/G.O. numbers, dates, monetary penalties, and keep key vernacular legal terms in parentheses where helpful.`,
+        },
+      ];
+
+      if (pastedText) {
+        blocks.push({ type: 'text', text: `\nExtracted Source Text:\n${pastedText}` });
+      } else if (hasBinary) {
+        const mime = clampString(document.mimeType, 80).toLowerCase();
+        if (mime === 'application/pdf') {
+          if (document.base64.length > 24_000_000) {
+            return res.status(413).json({
+              error: 'Scanned PDF exceeds 18 MB. Upload key pages or a compressed scan.',
+            });
+          }
+          blocks.push({ type: 'document', data: document.base64, mime_type: 'application/pdf' });
+        } else if (ALLOWED_IMAGE_MIMES.has(mime)) {
+          if (document.base64.length > MAX_BASE64_MEDIA_CHARS) {
+            return res.status(413).json({ error: 'Uploaded scan image exceeds size limit.' });
+          }
+          blocks.push({ type: 'image', data: document.base64, mime_type: mime });
+        } else {
+          return res.status(400).json({
+            error: 'Unsupported binary format. Upload a PDF, JPEG, PNG, or WebP scan, or paste text.',
+          });
+        }
+      }
+
+      const ai = createInteractionsClient(apiKey);
+      const { interaction } = await createInteractionWithFallback(ai, {
+        input: blocks,
+        generation_config: { thinking_level: 'low' },
+        system_instruction:
+          'You are a legal translator for Indian investigative journalism. Produce faithful, clause-by-clause English translations of official Indian vernacular circulars without omitting section numbers, penalties, or exemptions.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              detectedLanguage: { type: 'string' },
+              documentTitle: { type: 'string' },
+              issuingAuthority: { type: 'string' },
+              gazetteOrCircularRef: { type: 'string' },
+              effectiveDate: { type: 'string' },
+              suggestedVaultCategory: {
+                type: 'string',
+                enum: [
+                  'Central / State Act',
+                  'Govt Notification / Circular',
+                  'Municipal Bylaw',
+                  'Civic Tender Template',
+                ],
+              },
+              keyEnforceableClauses: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              englishTranslation: { type: 'string' },
+            },
+            required: [
+              'detectedLanguage',
+              'documentTitle',
+              'issuingAuthority',
+              'gazetteOrCircularRef',
+              'effectiveDate',
+              'suggestedVaultCategory',
+              'keyEnforceableClauses',
+              'englishTranslation',
+            ],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson(interaction.output_text || '{}');
+      return res.json({
+        ...parsed,
+        translatedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      console.error('[Backend] /api/translate-gazette error:', error);
+      return res.status(500).json({ error: error?.message || 'Gazette OCR translation failed.' });
+    }
+  });
+
   // Ensure unmatched /api/* routes always return JSON instead of SPA HTML
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
@@ -780,7 +1349,7 @@ async function startServer() {
       const status = err?.status || err?.statusCode || 500;
       const message =
         status === 413
-          ? 'Attached media or PDF payload is too large. Please use a smaller file or shorter clip.'
+          ? 'Attached media or unindexed PDF payload exceeded the upload size limit. Open Acts Vault and click "Index All Unindexed PDFs", or attach a smaller photo/clip.'
           : err?.message || 'Unexpected server error.';
       console.error('[Backend] API middleware error:', status, message);
       return res.status(status).json({ error: message });

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { BookMarked, CheckSquare, FileUp, ListChecks, Square, Trash2 } from 'lucide-react';
+import { BookMarked, CheckSquare, FileUp, ListChecks, Loader2, Square, Trash2 } from 'lucide-react';
+import { SUPPORTED_DOCUMENT_ACCEPT } from '../lib/documentParser';
 import {
   CustomClause,
   DocumentAttachment,
@@ -14,7 +15,8 @@ interface DocumentAuditPanelProps {
   onOpenVault: () => void;
   documentAttachment: DocumentAttachment | null;
   onChangeDocument: (doc: DocumentAttachment | null) => void;
-  onUploadPdf: (file: File) => void;
+  onUploadDocument: (file: File) => void;
+  parsingDoc?: boolean;
   customClauses: CustomClause[];
   onToggleClause: (id: string) => void;
   onExtractClauses: () => void;
@@ -33,7 +35,8 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
   onOpenVault,
   documentAttachment,
   onChangeDocument,
-  onUploadPdf,
+  onUploadDocument,
+  parsingDoc = false,
   customClauses,
   onToggleClause,
   onExtractClauses,
@@ -44,7 +47,7 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
   reporterNotes,
   onChangeReporterNotes,
 }) => {
-  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState(true);
 
   const hasDocContent = Boolean(
@@ -52,29 +55,29 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
   );
   const activeVaultCount = vaultDocumentsForLens.filter((d) => d.autoApply).length;
 
-  const handlePdfSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) onUploadPdf(file);
+    if (file) onUploadDocument(file);
     e.target.value = '';
   };
 
   return (
     <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
       <input
-        ref={pdfInputRef}
+        ref={fileInputRef}
         type="file"
-        accept="application/pdf"
-        onChange={handlePdfSelect}
+        accept={SUPPORTED_DOCUMENT_ACCEPT}
+        onChange={handleFileSelect}
         className="hidden"
       />
 
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
         <div>
           <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-            Vault Rulebooks, Site Tender PDF &amp; Field Notes
+            Vault Rulebooks, Site Tender File &amp; Field Notes
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {activeVaultCount} permanent Vault {activeVaultCount === 1 ? 'document' : 'documents'} auto-applied · add site-specific tender below
+            {activeVaultCount} permanent Vault {activeVaultCount === 1 ? 'document' : 'documents'} auto-applied · upload PDF, Word, Excel, CSV, or TXT below
           </p>
         </div>
         <button
@@ -169,16 +172,27 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
                 htmlFor="tender-text-input"
                 className="text-[11px] font-medium text-slate-600 dark:text-slate-400"
               >
-                Site-Specific Tender / Circular PDF or Text (optional)
+                Site-Specific Tender / BOQ / Circular (PDF, Word, Excel, CSV, TXT)
               </label>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => pdfInputRef.current?.click()}
-                  className="min-h-[34px] px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-900 dark:hover:border-slate-400 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={parsingDoc}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[34px] px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-900 dark:hover:border-slate-400 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>{documentAttachment?.base64 ? 'Replace PDF' : 'Upload PDF'}</span>
+                  {parsingDoc ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {parsingDoc
+                      ? 'Indexing...'
+                      : documentAttachment?.fileName && documentAttachment.fileName !== 'Pasted Clauses'
+                        ? 'Replace File'
+                        : 'Upload File'}
+                  </span>
                 </button>
                 {hasDocContent && (
                   <button
@@ -193,10 +207,16 @@ export const DocumentAuditPanel: React.FC<DocumentAuditPanelProps> = ({
               </div>
             </div>
 
-            {documentAttachment?.base64 && (
+            {documentAttachment?.fileName && documentAttachment.fileName !== 'Pasted Clauses' && (
               <div className="mb-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2">
-                <span className="font-mono truncate">PDF Attached: {documentAttachment.fileName}</span>
-                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 shrink-0">Ready</span>
+                <span className="font-mono truncate">
+                  Attached: {documentAttachment.fileName}
+                </span>
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 shrink-0">
+                  {documentAttachment.pastedText?.trim()
+                    ? `${Math.max(1, Math.round(documentAttachment.pastedText.length / 1024))} KB indexed`
+                    : 'Scanned PDF ready'}
+                </span>
               </div>
             )}
 

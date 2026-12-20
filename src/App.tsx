@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
   Camera,
   ChevronDown,
   FolderArchive,
-  Grid,
   Moon,
   ScanEye,
   Sun,
+  Wrench,
   X,
 } from 'lucide-react';
 import { CameraModal } from './components/CameraModal';
@@ -19,17 +19,25 @@ import { InspectionResultsPanel } from './components/InspectionResultsPanel';
 import { LensDirectoryView } from './components/LensDirectoryView';
 import { SpatialEvidenceCanvas } from './components/SpatialEvidenceCanvas';
 import { VaultView } from './components/VaultView';
+import type { DeskToolId } from './components/ToolsDeskView';
 import { BEAT_GROUPS, LENSES, LENS_MAP } from './data/lenses';
+
+const ToolsDeskView = lazy(() =>
+  import('./components/ToolsDeskView').then((m) => ({ default: m.ToolsDeskView }))
+);
 import { BUILTIN_VAULT_DOCUMENTS } from './data/vaultSeed';
 import { OfflineIndicator, PWAInstallButton } from './hooks/usePWA';
 import { postJson } from './lib/api';
+import {
+  extractTextFromPdfBase64,
+  parseUploadedDocument,
+} from './lib/documentParser';
 import {
   buildCaseMarkdownReport,
   captureCurrentCoords,
   createThumbnailDataUrl,
   downloadTextFile,
   fileToOptimizedMedia,
-  pdfFileToBase64,
 } from './lib/mediaUtils';
 import {
   deleteUserVaultDocument,
@@ -47,13 +55,60 @@ import {
   VaultDocument,
 } from './types/investigation';
 
-type AppTab = 'inspector' | 'vault' | 'lenses' | 'cases' | 'manual';
+type AppTab = 'inspector' | 'vault' | 'tools' | 'lenses' | 'cases' | 'manual';
 
 const STORAGE_CASES_KEY = 'toi_field_cases_v1';
 const STORAGE_THEME_KEY = 'toi_field_theme_v1';
+const MAX_CLIENT_BINARY_VAULT_PDFS = 2;
+const MAX_CLIENT_BINARY_VAULT_BASE64_CHARS = 8_000_000;
+
+function buildCompactVaultPayload(docs: VaultDocument[]) {
+  let binaryCount = 0;
+  let binaryChars = 0;
+
+  return docs.map((doc) => {
+    const trimmedText = doc.contentText?.trim();
+    if (trimmedText) {
+      return {
+        title: doc.title,
+        category: doc.category,
+        authority: doc.authority,
+        contentText: trimmedText,
+        mimeType: doc.mimeType,
+      };
+    }
+
+    const canAttachBinary =
+      Boolean(doc.pdfBase64) &&
+      doc.mimeType === 'application/pdf' &&
+      binaryCount < MAX_CLIENT_BINARY_VAULT_PDFS &&
+      binaryChars + (doc.pdfBase64?.length || 0) <= MAX_CLIENT_BINARY_VAULT_BASE64_CHARS;
+
+    if (canAttachBinary && doc.pdfBase64) {
+      binaryCount++;
+      binaryChars += doc.pdfBase64.length;
+      return {
+        title: doc.title,
+        category: doc.category,
+        authority: doc.authority,
+        pdfBase64: doc.pdfBase64,
+        mimeType: doc.mimeType,
+      };
+    }
+
+    return {
+      title: doc.title,
+      category: doc.category,
+      authority: doc.authority,
+      contentText: `[Unindexed scanned PDF reference: ${doc.title} (${doc.authority}). Open Acts Vault to paste key clauses or split if needed.]`,
+      mimeType: doc.mimeType,
+    };
+  });
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('inspector');
+  const [activeDeskTool, setActiveDeskTool] = useState<DeskToolId>('fact-check');
   const [activeLensId, setActiveLensId] = useState<LensId>('tender-audit');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -81,11 +136,13 @@ export default function App() {
 
   // Run states
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisStage, setAnalysisStage] = useState<string | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [result, setResult] = useState<InspectionResponse | null>(null);
   const [selectedDetectionId, setSelectedDetectionId] = useState<string | null>(null);
   const [caseSaved, setCaseSaved] = useState(false);
 
+  const [parsingDoc, setParsingDoc] = useState(false);
   const [extractingClauses, setExtractingClauses] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -115,15 +172,7 @@ export default function App() {
   );
 
   const activeVaultPayload = useMemo(
-    () =>
-      activeVaultDocsForLens.map((doc) => ({
-        title: doc.title,
-        category: doc.category,
-        authority: doc.authority,
-        contentText: doc.contentText,
-        pdfBase64: doc.pdfBase64,
-        mimeType: doc.mimeType,
-      })),
+    () => buildCompactVaultPayload(activeVaultDocsForLens),
     [activeVaultDocsForLens]
   );
 
@@ -216,18 +265,26 @@ export default function App() {
     }
   };
 
-  const handleUploadPdf = async (file: File) => {
+  const handleUploadDocument = async (file: File) => {
     setExtractError(null);
+    setParsingDoc(true);
     try {
-      const pdf = await pdfFileToBase64(file);
+      const parsed = await parseUploadedDocument(file);
+      if (parsed.isScannedPdf && !parsed.pdfBase64 && !parsed.extractedText) {
+        setExtractError(
+          `Scanned PDF "${parsed.fileName}" has no selectable text and exceeds 10 MB. Paste key clauses below or upload a smaller scanned file.`
+        );
+      }
       setDocumentAttachment((prev) => ({
-        fileName: pdf.fileName,
-        mimeType: pdf.mimeType,
-        base64: pdf.base64,
-        pastedText: prev?.pastedText || '',
+        fileName: parsed.fileName,
+        mimeType: parsed.mimeType,
+        base64: parsed.pdfBase64,
+        pastedText: parsed.extractedText || prev?.pastedText || '',
       }));
     } catch (err: any) {
-      setExtractError(err?.message || 'Unable to attach PDF file.');
+      setExtractError(err?.message || 'Unable to parse attached document.');
+    } finally {
+      setParsingDoc(false);
     }
   };
 
@@ -236,8 +293,15 @@ export default function App() {
     setExtractingClauses(true);
     setExtractError(null);
     try {
+      const payloadDoc = documentAttachment.pastedText?.trim()
+        ? {
+            fileName: documentAttachment.fileName,
+            mimeType: documentAttachment.mimeType,
+            pastedText: documentAttachment.pastedText,
+          }
+        : documentAttachment;
       const data = await postJson<{ clauses?: CustomClause[] }>('/api/extract-clauses', {
-        document: documentAttachment,
+        document: payloadDoc,
         lensTitle: activeLens.title,
         legalFramework: activeLens.legalFramework,
       });
@@ -270,17 +334,64 @@ export default function App() {
       return;
     }
     setIsAnalyzing(true);
+    setAnalysisStage(null);
     setAnalysisError(null);
     setSelectedDetectionId(null);
     setCaseSaved(false);
 
-    // Combine permanent Vault clauses from active auto-applied docs with site-specific extracted clauses
-    const vaultClauses: CustomClause[] = activeVaultDocsForLens.flatMap(
-      (doc) => doc.extractedClauses || []
-    );
-    const mergedClauses = [...customClauses, ...vaultClauses];
-
     try {
+      // Auto-index any active Vault PDFs that still only store raw binary pdfBase64
+      // so we send compact searchable text instead of multi-MB binary PDFs (prevents HTTP 413)
+      const unindexedActive = activeVaultDocsForLens.filter(
+        (doc) => Boolean(doc.pdfBase64) && !doc.contentText?.trim()
+      );
+      let preparedVaultDocs = activeVaultDocsForLens;
+
+      if (unindexedActive.length > 0) {
+        preparedVaultDocs = [];
+        let doneCount = 0;
+        for (const doc of activeVaultDocsForLens) {
+          if (doc.pdfBase64 && !doc.contentText?.trim()) {
+            doneCount++;
+            setAnalysisStage(`Indexing Vault PDF ${doneCount}/${unindexedActive.length}...`);
+            try {
+              const extracted = await extractTextFromPdfBase64(doc.pdfBase64);
+              if (extracted.text) {
+                const updatedDoc: VaultDocument = {
+                  ...doc,
+                  contentText: extracted.text,
+                  pdfBase64: extracted.isScannedPdf ? doc.pdfBase64 : undefined,
+                };
+                await handleUpdateVaultDoc(updatedDoc);
+                preparedVaultDocs.push(updatedDoc);
+                continue;
+              }
+            } catch {
+              // Keep original doc as fallback if browser PDF extraction fails
+            }
+          }
+          preparedVaultDocs.push(doc);
+        }
+      }
+
+      setAnalysisStage('Analyzing Evidence...');
+
+      // Combine permanent Vault clauses from active auto-applied docs with site-specific extracted clauses
+      const vaultClauses: CustomClause[] = preparedVaultDocs.flatMap(
+        (doc) => doc.extractedClauses || []
+      );
+      const mergedClauses = [...customClauses, ...vaultClauses];
+
+      const compactSiteDoc = documentAttachment
+        ? documentAttachment.pastedText?.trim()
+          ? {
+              fileName: documentAttachment.fileName,
+              mimeType: documentAttachment.mimeType,
+              pastedText: documentAttachment.pastedText,
+            }
+          : documentAttachment
+        : undefined;
+
       const data = await postJson<InspectionResponse>('/api/inspect', {
         lens: activeLens,
         media: {
@@ -292,8 +403,8 @@ export default function App() {
           activeLens.supportsBeforeAfter && referenceMedia
             ? { base64: referenceMedia.base64, mimeType: referenceMedia.mimeType }
             : undefined,
-        document: documentAttachment || undefined,
-        vaultDocuments: activeVaultPayload,
+        document: compactSiteDoc,
+        vaultDocuments: buildCompactVaultPayload(preparedVaultDocs),
         reporterNotes,
         locationLabel,
         customClauses: mergedClauses,
@@ -303,6 +414,7 @@ export default function App() {
       setAnalysisError(err?.message || 'Field inspection failed.');
     } finally {
       setIsAnalyzing(false);
+      setAnalysisStage(null);
     }
   };
 
@@ -390,11 +502,12 @@ export default function App() {
           </span>
         </button>
 
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
           {(
             [
               { id: 'inspector', label: 'Inspector' },
               { id: 'vault', label: `Acts Vault (${vaultDocuments.length})` },
+              { id: 'tools', label: 'Tools Desk' },
               { id: 'lenses', label: '11 Lenses' },
               { id: 'cases', label: `Cases (${savedCases.length})` },
               { id: 'manual', label: 'Manual' },
@@ -532,7 +645,9 @@ export default function App() {
                   >
                     <ScanEye className="w-4 h-4" />
                     <span>
-                      {isAnalyzing ? 'Analyzing Evidence...' : 'Run Spatial + Decisions Audit'}
+                      {isAnalyzing
+                        ? analysisStage || 'Analyzing Evidence...'
+                        : 'Run Spatial + Decisions Audit'}
                     </span>
                   </button>
                 </div>
@@ -568,7 +683,8 @@ export default function App() {
                     onOpenVault={() => setActiveTab('vault')}
                     documentAttachment={documentAttachment}
                     onChangeDocument={setDocumentAttachment}
-                    onUploadPdf={handleUploadPdf}
+                    onUploadDocument={handleUploadDocument}
+                    parsingDoc={parsingDoc}
                     customClauses={customClauses}
                     onToggleClause={(id) =>
                       setCustomClauses((prev) =>
@@ -615,6 +731,24 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'tools' && (
+            <Suspense
+              fallback={
+                <div className="max-w-6xl mx-auto px-6 py-12 text-xs text-slate-500">
+                  Loading verification desk...
+                </div>
+              }
+            >
+              <ToolsDeskView
+                initialTool={activeDeskTool}
+                initialFactCheckQuery={result?.spatial.headline || ''}
+                inspectorCoords={coords}
+                onAddVaultDocument={handleAddVaultDoc}
+                onOpenVault={() => setActiveTab('vault')}
+              />
+            </Suspense>
+          )}
+
           {activeTab === 'lenses' && (
             <LensDirectoryView
               activeLensId={activeLensId}
@@ -626,6 +760,11 @@ export default function App() {
             <CaseFilesView
               cases={savedCases}
               onOpenCase={handleOpenSavedCase}
+              onUpdateCase={(updated) =>
+                setSavedCases((prev) =>
+                  prev.map((item) => (item.id === updated.id ? updated : item))
+                )
+              }
               onExportCase={(record) =>
                 downloadTextFile(
                   `toi-field-${record.lensId}-${record.id}.md`,
@@ -657,7 +796,7 @@ export default function App() {
           [
             { id: 'inspector', label: 'Inspect', Icon: ScanEye },
             { id: 'vault', label: 'Vault', Icon: BookMarked },
-            { id: 'lenses', label: 'Lenses', Icon: Grid },
+            { id: 'tools', label: 'Tools', Icon: Wrench },
             { id: 'cases', label: 'Cases', Icon: FolderArchive },
             { id: 'manual', label: 'Manual', Icon: BookOpen },
           ] as const
