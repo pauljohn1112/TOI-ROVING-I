@@ -8,6 +8,7 @@ import {
   FileText,
   Scale,
   Send,
+  Sparkles,
 } from 'lucide-react';
 import { postJson } from '../lib/api';
 import {
@@ -15,6 +16,7 @@ import {
   EvidenceMedia,
   InspectionResponse,
   LensDefinition,
+  LensId,
 } from '../types/investigation';
 
 interface InspectionResultsPanelProps {
@@ -37,6 +39,7 @@ interface InspectionResultsPanelProps {
     pdfBase64?: string;
     mimeType?: string;
   }>;
+  onSwitchToLens?: (lensId: LensId) => void;
 }
 
 const VERDICT_META: Record<
@@ -74,6 +77,7 @@ export const InspectionResultsPanel: React.FC<InspectionResultsPanelProps> = ({
   media,
   documentAttachment,
   activeVaultDocuments = [],
+  onSwitchToLens,
 }) => {
   const [activeTab, setActiveTab] = useState<'audit' | 'findings' | 'desk'>('audit');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -108,8 +112,8 @@ export const InspectionResultsPanel: React.FC<InspectionResultsPanelProps> = ({
     try {
       const data = await postJson<{ answer: string }>('/api/ask-evidence', {
         question,
-        lensTitle: lens.title,
-        legalFramework: lens.legalFramework,
+        lensTitle: result.appliedLensTitle || lens.title,
+        legalFramework: result.appliedLegalFramework || lens.legalFramework,
         spatialSummary: {
           headline: result.spatial.headline,
           executiveSummary: result.spatial.executiveSummary,
@@ -256,6 +260,57 @@ export const InspectionResultsPanel: React.FC<InspectionResultsPanelProps> = ({
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
           {result.spatial.executiveSummary}
         </p>
+
+        {(result.autoSwitched || result.detectedSceneType) && (
+          <div
+            className={`mt-3.5 px-3.5 py-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+              result.autoSwitched
+                ? 'border-amber-300 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-100'
+                : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <Sparkles
+                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  result.autoSwitched
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              />
+              <div className="min-w-0 leading-snug">
+                {result.autoSwitched ? (
+                  <p>
+                    <strong className="font-semibold">Auto-Detected Scene:</strong>{' '}
+                    {result.detectedSceneType || 'Different domain detected'} · Applied{' '}
+                    <strong className="font-semibold">{result.appliedLensTitle}</strong>
+                  </p>
+                ) : (
+                  <p>
+                    <strong className="font-semibold">Verified Scene Context:</strong>{' '}
+                    {result.detectedSceneType}
+                  </p>
+                )}
+                {result.autoSwitched && result.appliedLegalFramework && (
+                  <p className="mt-0.5 text-[11px] font-mono opacity-80">
+                    {result.appliedLegalFramework}
+                  </p>
+                )}
+              </div>
+            </div>
+            {result.autoSwitched &&
+              result.appliedLensId &&
+              result.appliedLensId !== lens.id &&
+              onSwitchToLens && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchToLens(result.appliedLensId!)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-md border border-amber-400 dark:border-amber-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-amber-950 dark:text-amber-200 hover:border-amber-700 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Switch Active Lens
+                </button>
+              )}
+          </div>
+        )}
       </div>
 
       {/* Segmented View Tabs */}

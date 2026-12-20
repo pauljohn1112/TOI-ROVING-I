@@ -9,7 +9,8 @@ export type LensId =
   | 'traffic-violations'
   | 'road-transport'
   | 'school-safety'
-  | 'bns-violations';
+  | 'bns-violations'
+  | 'fire-safety';
 
 export type BeatGroup =
   | 'Civic & Governance'
@@ -121,6 +122,9 @@ export interface SpatialAnalysisResult {
     | 'needs_corroboration'
     | 'largely_compliant';
   legalDisclaimer: string;
+  detectedSceneType?: string;
+  recommendedLensId?: LensId;
+  contextMatchedOriginalLens?: boolean;
   detections: SpatialDetection[];
   countSummary?: CountSummary;
   lipGestureCandidates?: LipGestureCandidate[];
@@ -147,6 +151,11 @@ export interface InspectionResponse {
   spatial: SpatialAnalysisResult;
   decisions: DecisionAnswerItem[];
   decisionsError?: string;
+  appliedLensId?: LensId;
+  appliedLensTitle?: string;
+  appliedLegalFramework?: string;
+  autoSwitched?: boolean;
+  detectedSceneType?: string;
   analyzedAt: string;
 }
 

@@ -4,9 +4,15 @@ import {
   BookOpen,
   Camera,
   ChevronDown,
+  FileSpreadsheet,
   FolderArchive,
+  Languages,
+  Mic,
   Moon,
   ScanEye,
+  Search,
+  ShieldCheck,
+  Sparkles,
   Sun,
   Wrench,
   X,
@@ -133,6 +139,7 @@ export default function App() {
   const [locationLabel, setLocationLabel] = useState('');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [reporterNotes, setReporterNotes] = useState('');
+  const [autoDetectScene, setAutoDetectScene] = useState(true);
 
   // Run states
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -374,7 +381,9 @@ export default function App() {
         }
       }
 
-      setAnalysisStage('Analyzing Evidence...');
+      setAnalysisStage(
+        autoDetectScene ? 'Detecting Scene & Auditing...' : 'Analyzing Evidence...'
+      );
 
       // Combine permanent Vault clauses from active auto-applied docs with site-specific extracted clauses
       const vaultClauses: CustomClause[] = preparedVaultDocs.flatMap(
@@ -394,6 +403,7 @@ export default function App() {
 
       const data = await postJson<InspectionResponse>('/api/inspect', {
         lens: activeLens,
+        autoDetectScene,
         media: {
           base64: media.base64,
           mimeType: media.mimeType,
@@ -428,10 +438,12 @@ export default function App() {
         thumbnailDataUrl = undefined;
       }
     }
+    const effectiveLensId = result.appliedLensId || activeLens.id;
+    const effectiveLensTitle = result.appliedLensTitle || activeLens.title;
     const newRecord: FieldCaseRecord = {
       id: `case-${Date.now()}`,
-      lensId: activeLens.id,
-      lensTitle: activeLens.title,
+      lensId: effectiveLensId,
+      lensTitle: effectiveLensTitle,
       createdAt: result.analyzedAt || new Date().toISOString(),
       locationLabel: locationLabel || undefined,
       coords: coords || undefined,
@@ -447,10 +459,12 @@ export default function App() {
 
   const handleExportCurrentMarkdown = () => {
     if (!result) return;
+    const effectiveLensId = result.appliedLensId || activeLens.id;
+    const effectiveLensTitle = result.appliedLensTitle || activeLens.title;
     const tempRecord: FieldCaseRecord = {
       id: `export-${Date.now()}`,
-      lensId: activeLens.id,
-      lensTitle: activeLens.title,
+      lensId: effectiveLensId,
+      lensTitle: effectiveLensTitle,
       createdAt: result.analyzedAt || new Date().toISOString(),
       locationLabel: locationLabel || undefined,
       coords: coords || undefined,
@@ -460,7 +474,7 @@ export default function App() {
       result,
     };
     const md = buildCaseMarkdownReport(tempRecord);
-    downloadTextFile(`toi-field-${activeLens.id}-${Date.now()}.md`, md);
+    downloadTextFile(`toi-field-${effectiveLensId}-${Date.now()}.md`, md);
   };
 
   const handleOpenSavedCase = (record: FieldCaseRecord) => {
@@ -508,7 +522,7 @@ export default function App() {
               { id: 'inspector', label: 'Inspector' },
               { id: 'vault', label: `Acts Vault (${vaultDocuments.length})` },
               { id: 'tools', label: 'Tools Desk' },
-              { id: 'lenses', label: '11 Lenses' },
+              { id: 'lenses', label: '12 Lenses' },
               { id: 'cases', label: `Cases (${savedCases.length})` },
               { id: 'manual', label: 'Manual' },
             ] as const
@@ -545,53 +559,96 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex pb-20 md:pb-0">
-        {activeTab === 'inspector' && (
+        {(activeTab === 'inspector' || activeTab === 'tools') && (
           <aside className="hidden lg:flex lg:flex-col w-72 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                11 Investigative Lenses
+                12 Lenses &amp; Verification Tools
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Select beat module for spatial &amp; Decisions audit
+                Spatial audit, Decisions 2 &amp; field verification
               </p>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-5">
-              {BEAT_GROUPS.map((beat) => (
-                <div key={beat}>
-                  <p className="px-2.5 mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    {beat}
-                  </p>
-                  <div className="space-y-0.5">
-                    {LENSES.filter((l) => l.beat === beat).map((lens) => {
-                      const active = lens.id === activeLensId;
-                      return (
-                        <button
-                          key={lens.id}
-                          type="button"
-                          onClick={() => handleSelectLens(lens.id)}
-                          className={`w-full min-h-[40px] px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 font-semibold'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              <div>
+                <p className="px-2.5 mb-1 text-[11px] font-semibold text-red-700 dark:text-red-400">
+                  Verification Tools (5)
+                </p>
+                <div className="space-y-0.5">
+                  {(
+                    [
+                      { id: 'fact-check', label: 'Fact-Check Desk', Icon: Search },
+                      { id: 'forensics', label: 'Photo Forensics & SynthID', Icon: ShieldCheck },
+                      { id: 'audio', label: 'Audio Transcriber', Icon: Mic },
+                      { id: 'boq', label: 'BOQ Rate Auditor', Icon: FileSpreadsheet },
+                      { id: 'gazette', label: 'Gazette OCR Translator', Icon: Languages },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = activeTab === 'tools' && activeDeskTool === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setActiveDeskTool(id);
+                          setActiveTab('tools');
+                        }}
+                        className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-red-700 text-white font-semibold'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            active ? 'text-white' : 'text-red-700 dark:text-red-400'
                           }`}
-                        >
-                          <span
-                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                        />
+                        <span className="text-xs truncate">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-4">
+                {BEAT_GROUPS.map((beat) => (
+                  <div key={beat}>
+                    <p className="px-2.5 mb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {beat}
+                    </p>
+                    <div className="space-y-0.5">
+                      {LENSES.filter((l) => l.beat === beat).map((lens) => {
+                        const active = activeTab === 'inspector' && lens.id === activeLensId;
+                        return (
+                          <button
+                            key={lens.id}
+                            type="button"
+                            onClick={() => handleSelectLens(lens.id)}
+                            className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                               active
-                                ? 'text-red-400 dark:text-red-700'
-                                : 'text-slate-400 dark:text-slate-500'
+                                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 font-semibold'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
                             }`}
                           >
-                            {lens.number}
-                          </span>
-                          <span className="text-xs truncate">{lens.shortTitle}</span>
-                        </button>
-                      );
-                    })}
+                            <span
+                              className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                                active
+                                  ? 'text-red-400 dark:text-red-700'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {lens.number}
+                            </span>
+                            <span className="text-xs truncate">{lens.shortTitle}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
 
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -629,19 +686,35 @@ export default function App() {
                   </div>
 
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Lens {activeLens.number} of 11 · {activeLens.beat} · {activeVaultDocsForLens.length} Vault rulebook{activeVaultDocsForLens.length === 1 ? '' : 's'} active
+                    Lens {activeLens.number} of 12 · {activeLens.beat} · {activeVaultDocsForLens.length} Vault rulebook{activeVaultDocsForLens.length === 1 ? '' : 's'} active
                   </p>
                   <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white leading-tight">
                     {activeLens.title}
                   </h1>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoDetectScene}
+                    onClick={() => setAutoDetectScene((prev) => !prev)}
+                    title="Automatically detect the actual scene and apply matching Indian legal rubrics"
+                    className={`min-h-[46px] px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      autoDetectScene
+                        ? 'border-slate-900 dark:border-slate-200 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Auto-Detect: {autoDetectScene ? 'ON' : 'OFF'}</span>
+                  </button>
+
                   <button
                     type="button"
                     disabled={isAnalyzing || !media}
                     onClick={handleRunInspection}
-                    className="w-full md:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-red-700 hover:bg-red-600 disabled:opacity-45 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="flex-1 sm:flex-initial min-h-[46px] px-6 py-2.5 rounded-lg bg-red-700 hover:bg-red-600 disabled:opacity-45 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <ScanEye className="w-4 h-4" />
                     <span>
@@ -715,6 +788,7 @@ export default function App() {
                     media={media}
                     documentAttachment={documentAttachment}
                     activeVaultDocuments={activeVaultPayload}
+                    onSwitchToLens={(lensId) => setActiveLensId(lensId)}
                   />
                 </div>
               </div>
@@ -820,7 +894,7 @@ export default function App() {
         })}
       </nav>
 
-      {/* Mobile 11-Lens Switcher Bottom Sheet */}
+      {/* Mobile 12-Lens Switcher Bottom Sheet */}
       {mobileLensSheetOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end"
@@ -832,7 +906,7 @@ export default function App() {
             <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3" />
             <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-50">
-                Choose Investigative Lens (11)
+                Choose Investigative Lens (12)
               </h2>
               <button
                 type="button"

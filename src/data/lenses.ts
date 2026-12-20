@@ -833,6 +833,103 @@ export const LENSES: LensDefinition[] = [
       },
     ],
   },
+  {
+    id: 'fire-safety',
+    number: '12',
+    shortTitle: 'Fire & Building Safety',
+    title: 'Fire & Building Safety Auditor',
+    beat: 'Transport & Public Safety',
+    summary:
+      'Audit offices, malls, hospitals, schools, coaching centres, basements, and apartments for NBC 2016 Part 4 & IS 2190 fire-safety lapses—floor-placed or obstructed extinguishers, blocked exits, exposed wiring, and missing signage.',
+    legalFramework:
+      'National Building Code (NBC 2016 Part 4 — Fire & Life Safety), IS 2190 (Portable Fire Extinguishers), State Fire Services Act, Municipal Building Bylaws',
+    primaryMediaTypes: 'image_or_video',
+    supportsDocument: true,
+    supportsBeforeAfter: false,
+    documentPlaceholder:
+      'Optional: attach Fire Safety NOC, municipal inspection report, or State Fire Services audit notice...',
+    spatialInstructions:
+      'Inspect indoor or outdoor commercial, institutional, residential, or public buildings for fire and life-safety compliance under National Building Code (NBC 2016 Part 4) and IS 2190. Return tight bounding boxes for every observable safety lapse or compliance marker: (1) portable fire extinguishers sitting directly on the floor instead of wall-mounted brackets (~1.0–1.5m height) or obstructed by furniture, missing inspection tags/pins, corroded cylinders, or empty wall mount signs; (2) locked, narrowed, cluttered, or obstructed fire exits, escape staircases, corridors, or emergency doors; (3) absent or non-illuminated photoluminescent EXIT signage, disabled sprinklers/smoke detectors, or inaccessible hose-reel cabinets; (4) overloaded electrical sockets, hanging/exposed wiring near combustible materials, or unsafe gas cylinders/storage in corridors or basements. Cite NBC 2016 Part 4, IS 2190, IS 15683, or State Fire Services rules accurately.',
+    cautionNotice:
+      'Visual inspections document visible mounting, access, signage, and housekeeping gaps. Confirm Fire NOC validity, cylinder hydrostatic pressure/refill dates, and internal alarm functionality via inspection tag close-ups or RTI with the local Fire Department.',
+    defaultChecklistHints: [
+      'IS 2190 wall-mounting height, unobstructed access & clear signage for fire extinguishers',
+      'NBC 2016 Part 4 unobstructed escape corridors, unlocked fire doors & staircase clearance',
+      'Visible sprinklers, smoke detectors, hose-reel cabinets & emergency exit lighting',
+      'Exposed electrical panels, tangled wiring near combustibles & unsafe corridor storage',
+    ],
+    decisionQuestions: [
+      {
+        key: 'extinguisher_mounting_access_breach',
+        label: 'Fire Extinguisher Mounting, Access or Signage Breach',
+        type: 'noul',
+        clauseRef: 'IS 2190 / NBC 2016 Pt 4',
+        instructions:
+          'Does the scene show a portable fire extinguisher improperly placed on the floor, unmounted below its wall sign, blocked/obstructed, visibly corroded/damaged, or missing from a designated wall station?',
+        trueDescription:
+          'Fire extinguisher resting on the floor, detached from wall bracket, blocked by clutter, visibly damaged, or missing beneath a fire extinguisher sign.',
+        falseDescription:
+          'Visible fire extinguishers are properly wall-mounted, unobstructed, and aligned with clear signage (or no extinguisher lapse is visible).',
+      },
+      {
+        key: 'exit_staircase_obstruction',
+        label: 'Blocked Fire Exit, Corridor or Escape Route',
+        type: 'noul',
+        clauseRef: 'NBC 2016 Part 4 Cl. 4.4',
+        instructions:
+          'Is an emergency exit door, staircase landing, refuge area, or evacuation corridor visibly locked, chained, narrowed, or obstructed with furniture, cartons, or storage?',
+        trueDescription:
+          'Clear obstruction, clutter, padlocked/chained door, or blocked escape corridor impeding emergency egress.',
+        falseDescription:
+          'Visible corridors, exits, and doorways appear unobstructed and navigable.',
+      },
+      {
+        key: 'electrical_or_ignition_hazard',
+        label: 'Electrical, Panel or Combustible Ignition Hazard',
+        type: 'noul',
+        clauseRef: 'NBC 2016 Pt 4 / CEA Safety Regs',
+        instructions:
+          'Are there visible electrical fire hazards such as exposed live wiring, overloaded multi-plug boards, uncovered distribution panels, or combustible materials stacked directly against electrical outlets/panels?',
+        trueDescription:
+          'Exposed/hanging wiring, overloaded sockets, open electrical panel, or flammable material piled against power points.',
+        falseDescription:
+          'No obvious electrical fire hazard or unsafe combustible storage visible.',
+      },
+      {
+        key: 'primary_fire_safety_lapse',
+        label: 'Primary Fire & Life-Safety Lapse',
+        type: 'choice',
+        instructions:
+          'Classify the single most critical fire or building-safety issue visibly documented in the frame.',
+        criteria: {
+          improper_extinguisher_installation:
+            'Fire extinguisher on floor, unmounted, obstructed, or missing from wall mount (IS 2190).',
+          blocked_fire_exit_or_corridor:
+            'Emergency exit, staircase, or corridor obstructed or locked (NBC 2016 Part 4).',
+          electrical_fire_hazard:
+            'Exposed wiring, overloaded sockets, or combustibles near electrical equipment.',
+          missing_or_disabled_fire_hardware:
+            'Missing/damaged hose reel, sprinkler, smoke detector, or emergency exit signage.',
+          no_major_fire_lapse_visible:
+            'No major fire or life-safety violation clearly visible in frame.',
+        },
+      },
+      {
+        key: 'fire_safety_severity',
+        label: 'Fire & Life-Safety Risk Severity Rubric',
+        type: 'score',
+        instructions:
+          'Rate the overall fire and life-safety risk severity for occupants based on visible evidence.',
+        criteria: [
+          'Compliant: fire-fighting equipment, exits, and wiring appear properly maintained.',
+          'Minor Lapse: low-level housekeeping or signage issue needing prompt correction.',
+          'Moderate Non-Compliance: improper extinguisher mounting (e.g., floor-placed) or minor corridor clutter violating IS 2190 / NBC norms.',
+          'High Hazard: blocked exit access, missing critical fire equipment, or serious electrical risk in an occupied building.',
+          'Critical Life-Safety Danger: chained/blocked escape route, severe ignition hazard, or systemic fire-code breakdown threatening occupant evacuation.',
+        ],
+      },
+    ],
+  },
 ];
 
 export const LENS_MAP: Record<LensId, LensDefinition> = Object.fromEntries(

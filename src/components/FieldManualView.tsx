@@ -46,6 +46,14 @@ const STATUTORY_REFERENCE = [
       'RPA Sec 127A & ECI MCC — Mandatory printer/publisher imprint line on political posters & zero public-pole defacement.',
     ],
   },
+  {
+    code: 'Fire & Building Safety (NBC 2016 Part 4 & IS 2190)',
+    sections: [
+      'IS 2190 — Portable fire extinguishers must be wall-mounted (~1.0–1.5m height), unobstructed, clearly marked, and within refill/hydro-test validity.',
+      'NBC 2016 Part 4 Cl. 4.4 — Emergency exits, fire doors, refuge areas, and escape staircases must remain unlocked and free of storage/clutter.',
+      'State Fire Services Acts & CEA Safety Regs — Functional sprinklers/hose reels, photoluminescent EXIT signs, and zero exposed wiring near combustibles.',
+    ],
+  },
 ];
 
 export const FieldManualView: React.FC<FieldManualViewProps> = ({
@@ -63,7 +71,7 @@ export const FieldManualView: React.FC<FieldManualViewProps> = ({
             Field Manual &amp; Device Setup
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Install this tool onto your phone home screen for one-tap outdoor camera inspections, switch between daylight and night-beat themes, and reference the statutory checklists powering all 11 lenses.
+            Install this tool onto your phone home screen for one-tap outdoor camera inspections, switch between daylight and night-beat themes, and reference the statutory checklists powering all 12 lenses.
           </p>
         </div>
 

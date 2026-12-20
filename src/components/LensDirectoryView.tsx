@@ -33,13 +33,13 @@ export const LensDirectoryView: React.FC<LensDirectoryViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Eleven Investigative Modules · Dual Spatial + Decisions API
+            Twelve Investigative Modules · Dual Spatial + Decisions API
           </p>
           <h1 className="mt-1 font-display text-3xl font-bold text-slate-900 dark:text-slate-50">
-            All 11 Field Inspection Lenses
+            All 12 Field Inspection Lenses
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Switch seamlessly between civic tenders, silent speech/gesture leads, crowd counting, environmental safety, election codes, public services, before-vs-after claims, traffic, commercial road transport, school bus safety, and BNS 2023 screening.
+            Switch seamlessly between civic tenders, silent speech/gesture leads, crowd counting, environmental safety, election codes, public services, before-vs-after claims, traffic, commercial road transport, school bus safety, BNS 2023 screening, and fire &amp; building safety.
           </p>
         </div>
 

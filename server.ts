@@ -8,10 +8,17 @@ import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { LENSES, LENS_MAP } from './src/data/lenses';
+import type { LensDefinition, LensId } from './src/types/investigation';
 
 const PRIMARY_INTERACTIONS_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_INTERACTIONS_MODEL = 'gemini-4-hydrogen';
 const DECISIONS_MODEL = 'gemini-decision-2';
+
+const ALL_LENS_IDS: LensId[] = LENSES.map((l) => l.id);
+const LENS_DIRECTORY_SUMMARY = LENSES.map(
+  (l) => `- ${l.id} (Lens ${l.number}: ${l.title}) — ${l.summary} [Statutes: ${l.legalFramework}]`
+).join('\n');
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
@@ -292,6 +299,52 @@ const SPATIAL_RESPONSE_SCHEMA = {
       type: 'string',
       description: 'Short journalistic verification guardrail appropriate to the lens.',
     },
+    detectedSceneType: {
+      type: 'string',
+      description:
+        'Concise 3-8 word factual description of the actual visible scene/setting (e.g. "Indoor Office Fire Extinguisher Station", "Urban Asphalt Road Sinkhole", "School Bus Boarding Gate").',
+    },
+    recommendedLensId: {
+      type: 'string',
+      enum: ALL_LENS_IDS,
+      description:
+        'Single best-matching lens ID from the 12 investigative lenses based strictly on what is actually visible in the uploaded media.',
+    },
+    contextMatchedOriginalLens: {
+      type: 'boolean',
+      description:
+        'True if the visible scene genuinely matches the journalist-selected lens domain; false if the photo/video belongs to a different subject or setting.',
+    },
+    dynamicDecisionQuestions: {
+      type: 'array',
+      description:
+        '3 to 4 concise yes/no VIOLATION/HAZARD audit questions tailored STRICTLY to what is visibly present in this exact scene and its applicable Indian laws/standards. CRITICAL POLARITY RULE: Every item MUST be phrased as a BREACH/DEFECT/HAZARD check (where YES/true = violation or missing safeguard, NO/false = compliant) because the UI renders high probabilities as "Likely Breach". NEVER phrase a question or label as positive compliance (e.g. write "Obstructed Extinguisher Access" or "Inadequate Safety Barricading", NEVER "Clear Access" or "Adequate Barricades"). Never ask road/drainage/lane questions on indoor or non-road photos.',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Short snake_case violation identifier e.g. extinguisher_on_floor, inadequate_barricading' },
+          label: { type: 'string', description: 'Crisp 4-8 word VIOLATION/LAPSE title shown in UI (e.g. "Extinguisher Placed on Floor", "Obstructed Access or Signage", "Missing Safety Barricades").' },
+          clauseRef: {
+            type: 'string',
+            description: 'Exact Indian standard or statute section e.g. IS 2190 / NBC 2016 Pt 4.',
+          },
+          instructions: {
+            type: 'string',
+            description:
+              'Yes/No question strictly asking whether a VIOLATION, DEFECT, or MISSING SAFEGUARD is visible ("Does the evidence show a breach/hazard/absence of ...?") so higher probability ALWAYS means higher breach likelihood.',
+          },
+          trueDescription: {
+            type: 'string',
+            description: 'Concrete visible evidence confirming the VIOLATION, defect, hazard, or missing safeguard.',
+          },
+          falseDescription: {
+            type: 'string',
+            description: 'Concrete visible evidence confirming COMPLIANCE or absence of this violation/hazard.',
+          },
+        },
+        required: ['key', 'label', 'clauseRef', 'instructions', 'trueDescription', 'falseDescription'],
+      },
+    },
     detections: {
       type: 'array',
       description: 'Spatially localized visual findings, violations, compliance markers, or count points.',
@@ -401,6 +454,10 @@ const SPATIAL_RESPONSE_SCHEMA = {
     'executiveSummary',
     'overallVerdict',
     'legalDisclaimer',
+    'detectedSceneType',
+    'recommendedLensId',
+    'contextMatchedOriginalLens',
+    'dynamicDecisionQuestions',
     'detections',
     'followUpQuestions',
     'rtiDraft',
@@ -551,6 +608,7 @@ async function startServer() {
         reporterNotes,
         locationLabel,
         customClauses = [],
+        autoDetectScene = true,
       } = req.body || {};
 
       if (!lens || typeof lens !== 'object' || !media?.base64 || typeof media.base64 !== 'string') {
@@ -581,31 +639,49 @@ async function startServer() {
         }
       }
 
+      const useAutoDetect = autoDetectScene !== false;
+      const requestedLens: LensDefinition =
+        (typeof lens.id === 'string' && LENS_MAP[lens.id as LensId]) || (lens as LensDefinition);
+
       const safeLocation = clampString(locationLabel, 240);
       const safeNotes = clampString(reporterNotes, 2000);
-      const safeLensTitle = clampString(lens.title, 160) || 'Field Inspection';
-      const safeLensBeat = clampString(lens.beat, 120);
-      const safeLegalFramework = clampString(lens.legalFramework, 300);
-      const safeSpatialInstructions = clampString(lens.spatialInstructions, 2500);
+      const safeLensTitle = clampString(requestedLens.title, 160) || 'Field Inspection';
+      const safeLensBeat = clampString(requestedLens.beat, 120);
+      const safeLegalFramework = clampString(requestedLens.legalFramework, 300);
+      const safeSpatialInstructions = clampString(requestedLens.spatialInstructions, 2500);
 
       const enabledCustomClauses = Array.isArray(customClauses)
-        ? customClauses.filter((c: any) => c && c.enabled && typeof c.question === 'string' && c.question.trim()).slice(0, 8)
+        ? customClauses
+            .filter((c: any) => c && c.enabled && typeof c.question === 'string' && c.question.trim())
+            .slice(0, 8)
         : [];
 
       const clauseContext = enabledCustomClauses.length
-        ? `\nSpecific Tender / Vault Clauses to audit:\n${enabledCustomClauses
+        ? `\nSpecific Tender / Vault Clauses to audit (apply ONLY if relevant to the actual visible scene):\n${enabledCustomClauses
             .map((c: any) => `- [${clampString(c.clauseRef, 40)}] ${clampString(c.title, 120)}: ${clampString(c.question, 300)}`)
             .join('\n')}`
         : '';
 
+      const autoDetectGuidance = useAutoDetect
+        ? `\nCONTEXT-AWARE AUTO-DETECT SCENE MODE IS ENABLED:
+1. First inspect what is ACTUALLY visible in the image/video and classify \`detectedSceneType\` and \`recommendedLensId\` from the 12 available investigative lenses below:
+${LENS_DIRECTORY_SUMMARY}
+2. Set \`contextMatchedOriginalLens\` to true ONLY if the visible media genuinely belongs to the currently selected lens ("${requestedLens.id}"). If the photo clearly belongs to a different domain (for example, an indoor office fire extinguisher or blocked fire exit photographed while Public Works / Tender Auditor is open -> choose "fire-safety"; a school bus -> "school-safety"; road traffic -> "traffic-violations"), set \`contextMatchedOriginalLens\` to false, set \`recommendedLensId\` to the matching lens, and conduct your ENTIRE spatial analysis, detections, legal citations, follow-up questions, and RTI draft using that matching lens's Indian legal framework!
+3. Generate 3 to 4 \`dynamicDecisionQuestions\` tailored STRICTLY to what is visibly present in this exact scene (never generate road, lane-marking, or drainage checks for indoor/non-road scenes, and never generate indoor checks for road scenes). EVERY dynamic question and label MUST test for a VIOLATION/HAZARD/MISSING SAFEGUARD (where YES/true = breach, NO/false = compliant)—never write positive compliance checks like "Clear Access" or "Adequate Barricades".`
+        : `\nMANUAL LENS MODE (Auto-Detect disabled):
+1. Classify \`detectedSceneType\`, \`recommendedLensId\`, and \`contextMatchedOriginalLens\` honestly against the 12 lenses below:
+${LENS_DIRECTORY_SUMMARY}
+2. Keep your primary audit anchored to the journalist's chosen lens ("${requestedLens.id}" — ${safeLensTitle}), while generating 3 to 4 \`dynamicDecisionQuestions\` grounded strictly in what is visibly present in the photo/video (always framed as VIOLATION/HAZARD checks where YES/true = breach, NO/false = compliant).`;
+
       const spatialContextText = [
-        `Investigative Mode: ${safeLensTitle}${safeLensBeat ? ` (${safeLensBeat})` : ''}`,
-        safeLegalFramework ? `Applicable Legal / Regulatory Framework: ${safeLegalFramework}` : '',
+        `Journalist-Selected Mode: ${safeLensTitle}${safeLensBeat ? ` (${safeLensBeat})` : ''} [lensId: ${requestedLens.id}]`,
+        safeLegalFramework ? `Selected Lens Legal / Regulatory Framework: ${safeLegalFramework}` : '',
         safeLocation ? `Field Location: ${safeLocation}` : '',
         safeNotes ? `Reporter Field Notes: ${safeNotes}` : '',
         clauseContext,
-        safeSpatialInstructions ? `\nTask Instructions: ${safeSpatialInstructions}` : '',
-        `\nIMPORTANT: Apply ALL attached Permanent Vault universal baselines (such as universal road resurfacing, water supply, or community hall tender conditions and Indian Acts) alongside any site-specific uploaded tender. Return accurate 2D bounding boxes [ymin, xmin, ymax, xmax] normalized 0-1000 on the primary field image (and [y, x] points when counting people/vehicles). Never fabricate objects that are not visibly present.`,
+        safeSpatialInstructions ? `\nSelected Lens Task Instructions: ${safeSpatialInstructions}` : '',
+        autoDetectGuidance,
+        `\nIMPORTANT: Apply relevant attached Permanent Vault rulebooks and any site-specific uploaded tender ONLY where applicable to the actual visible scene. Return accurate 2D bounding boxes [ymin, xmin, ymax, xmax] normalized 0-1000 on the primary field image (and [y, x] points when counting people/vehicles). Never fabricate objects or cite unrelated road/drainage rules on indoor scenes.`,
       ]
         .filter(Boolean)
         .join('\n');
@@ -618,14 +694,174 @@ async function startServer() {
         contextText: spatialContextText,
       });
 
+      const ai = createInteractionsClient(apiKey);
+      const decisionsAi = createDecisionsClient(apiKey);
+
+      // STAGE 1: Spatial Vision + Context Detection + Scene-Specific Dynamic Rubrics
+      const { interaction: spatialInteraction } = await createInteractionWithFallback(ai, {
+        input: spatialBlocks,
+        generation_config: { thinking_level: 'low' },
+        system_instruction:
+          'You are a veteran Indian investigative journalism visual forensics assistant. Be rigorous, factual, non-sensational, and precise with spatial coordinates [ymin, xmin, ymax, xmax] (0-1000). Always respect the actual visual context of the scene and distinguish visually observed facts from legal determinations.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SPATIAL_RESPONSE_SCHEMA,
+        },
+        store: false,
+      });
+
+      const spatialRaw = spatialInteraction.output_text || '';
+      const spatial = safeParseJson(spatialRaw);
+
+      // Determine the effective lens after Stage 1 scene classification
+      const recommendedId =
+        typeof spatial?.recommendedLensId === 'string' && LENS_MAP[spatial.recommendedLensId as LensId]
+          ? (spatial.recommendedLensId as LensId)
+          : requestedLens.id;
+
+      const autoSwitched = useAutoDetect && recommendedId !== requestedLens.id;
+      const effectiveLens: LensDefinition = autoSwitched ? LENS_MAP[recommendedId] : requestedLens;
+      const detectedSceneType = clampString(spatial?.detectedSceneType, 140) || undefined;
+      const contextMatched = spatial?.contextMatchedOriginalLens !== false && !autoSwitched;
+
+      // STAGE 2: Assemble Context-Aware Batched Decisions 2 Questions
+      const decisionsQuestions: Record<string, any> = {};
+      const decisionMeta: Record<
+        string,
+        { label: string; clauseRef?: string; type: 'noul' | 'choice' | 'score'; maxScore?: number }
+      > = {};
+
+      const validDynamicNoul = Array.isArray(spatial?.dynamicDecisionQuestions)
+        ? spatial.dynamicDecisionQuestions
+            .filter(
+              (q: any) =>
+                q &&
+                typeof q.label === 'string' &&
+                q.label.trim().length > 0 &&
+                typeof q.instructions === 'string' &&
+                q.instructions.trim().length > 0 &&
+                typeof q.trueDescription === 'string' &&
+                q.trueDescription.trim().length > 0 &&
+                typeof q.falseDescription === 'string' &&
+                q.falseDescription.trim().length > 0
+            )
+            .slice(0, 4)
+        : [];
+
+      const useDynamicNoul = validDynamicNoul.length >= 2;
+
+      if (useDynamicNoul) {
+        // Prioritize Stage 1's scene-grounded Yes/No checks so irrelevant rubrics are never scored
+        validDynamicNoul.forEach((q: any, idx: number) => {
+          const key = sanitizeDecisionKey(`scene_${q.key || idx}`, idx);
+          decisionsQuestions[key] = {
+            type: 'noul',
+            instructions: clampString(q.instructions, 400),
+            criteria: {
+              true_description: clampString(q.trueDescription, 280),
+              false_description: clampString(q.falseDescription, 280),
+            },
+          };
+          decisionMeta[key] = {
+            label: clampString(q.label, 120),
+            clauseRef: clampString(q.clauseRef, 80) || undefined,
+            type: 'noul',
+          };
+        });
+
+        // Pair scene-grounded checks with the effective lens's calibrated choice & severity score rubrics
+        for (const q of (effectiveLens.decisionQuestions || []).filter(
+          (item) => item.type === 'choice' || item.type === 'score'
+        )) {
+          const key = sanitizeDecisionKey(q.key, Object.keys(decisionsQuestions).length);
+          if (q.type === 'choice') {
+            decisionsQuestions[key] = {
+              type: 'choice',
+              instructions: q.instructions,
+              criteria: q.criteria,
+            };
+            decisionMeta[key] = { label: q.label, type: 'choice' };
+          } else if (q.type === 'score') {
+            decisionsQuestions[key] = {
+              type: 'score',
+              instructions: q.instructions,
+              criteria: q.criteria,
+            };
+            decisionMeta[key] = {
+              label: q.label,
+              type: 'score',
+              maxScore: Array.isArray(q.criteria) ? q.criteria.length - 1 : 4,
+            };
+          }
+        }
+      } else {
+        // Fallback to the effective lens's full calibrated rubric
+        for (const q of (effectiveLens.decisionQuestions || []).slice(0, 10)) {
+          const key = sanitizeDecisionKey(q.key, Object.keys(decisionsQuestions).length);
+          if (q.type === 'noul') {
+            decisionsQuestions[key] = {
+              type: 'noul',
+              instructions: q.instructions,
+              criteria: {
+                true_description: q.trueDescription,
+                false_description: q.falseDescription,
+              },
+            };
+            decisionMeta[key] = { label: q.label, clauseRef: q.clauseRef, type: 'noul' };
+          } else if (q.type === 'choice') {
+            decisionsQuestions[key] = {
+              type: 'choice',
+              instructions: q.instructions,
+              criteria: q.criteria,
+            };
+            decisionMeta[key] = { label: q.label, type: 'choice' };
+          } else if (q.type === 'score') {
+            decisionsQuestions[key] = {
+              type: 'score',
+              instructions: q.instructions,
+              criteria: q.criteria,
+            };
+            decisionMeta[key] = {
+              label: q.label,
+              type: 'score',
+              maxScore: Array.isArray(q.criteria) ? q.criteria.length - 1 : 4,
+            };
+          }
+        }
+      }
+
+      // Only append custom tender/Vault clauses when the scene matches the original lens
+      // (prevents road/tender Vault clauses from leaking into an auto-switched indoor fire safety photo)
+      if (contextMatched && enabledCustomClauses.length > 0) {
+        const remainingSlots = Math.max(0, 12 - Object.keys(decisionsQuestions).length);
+        enabledCustomClauses.slice(0, remainingSlots).forEach((clause: any, idx: number) => {
+          const key = sanitizeDecisionKey(`clause_${clause.id || idx}`, idx);
+          decisionsQuestions[key] = {
+            type: 'noul',
+            instructions: `[${clause.clauseRef}] ${clause.question}`,
+            criteria: {
+              true_description: clause.trueDescription || 'Visible breach of this clause.',
+              false_description: clause.falseDescription || 'Visible compliance with this clause.',
+            },
+          };
+          decisionMeta[key] = {
+            label: clause.title,
+            clauseRef: clause.clauseRef,
+            type: 'noul',
+          };
+        });
+      }
+
       const decisionBlocks = buildMultimodalBlocks({
         media,
-        referenceMedia,
+        referenceMedia: effectiveLens.supportsBeforeAfter ? referenceMedia : undefined,
         document,
-        vaultDocuments,
+        vaultDocuments: autoSwitched ? [] : vaultDocuments,
         contextText: [
-          `Field Inspection Evidence for: ${safeLensTitle}`,
-          safeLegalFramework ? `Framework: ${safeLegalFramework}` : '',
+          `Field Inspection Evidence for: ${effectiveLens.title}`,
+          detectedSceneType ? `Detected Scene Context: ${detectedSceneType}` : '',
+          `Applicable Framework: ${effectiveLens.legalFramework}`,
           safeLocation ? `Location: ${safeLocation}` : '',
           safeNotes ? `Reporter Notes: ${safeNotes}` : '',
         ]
@@ -633,97 +869,19 @@ async function startServer() {
           .join('\n'),
       });
 
-      // Assemble batched Decisions API questions (default lens rubric + active Vault/tender clauses)
-      const decisionsQuestions: Record<string, any> = {};
-      const decisionMeta: Record<string, { label: string; clauseRef?: string; type: 'noul' | 'choice' | 'score'; maxScore?: number }> = {};
-
-      for (const q of (Array.isArray(lens.decisionQuestions) ? lens.decisionQuestions : []).slice(0, 10)) {
-        const key = sanitizeDecisionKey(q.key, Object.keys(decisionsQuestions).length);
-        if (q.type === 'noul') {
-          decisionsQuestions[key] = {
-            type: 'noul',
-            instructions: q.instructions,
-            criteria: {
-              true_description: q.trueDescription,
-              false_description: q.falseDescription,
-            },
-          };
-          decisionMeta[key] = { label: q.label, clauseRef: q.clauseRef, type: 'noul' };
-        } else if (q.type === 'choice') {
-          decisionsQuestions[key] = {
-            type: 'choice',
-            instructions: q.instructions,
-            criteria: q.criteria,
-          };
-          decisionMeta[key] = { label: q.label, type: 'choice' };
-        } else if (q.type === 'score') {
-          decisionsQuestions[key] = {
-            type: 'score',
-            instructions: q.instructions,
-            criteria: q.criteria,
-          };
-          decisionMeta[key] = {
-            label: q.label,
-            type: 'score',
-            maxScore: Array.isArray(q.criteria) ? q.criteria.length - 1 : 4,
-          };
-        }
-      }
-
-      enabledCustomClauses.slice(0, 8).forEach((clause: any, idx: number) => {
-        const key = sanitizeDecisionKey(`clause_${clause.id || idx}`, idx);
-        decisionsQuestions[key] = {
-          type: 'noul',
-          instructions: `[${clause.clauseRef}] ${clause.question}`,
-          criteria: {
-            true_description: clause.trueDescription || 'Visible breach of this clause.',
-            false_description: clause.falseDescription || 'Visible compliance with this clause.',
-          },
-        };
-        decisionMeta[key] = {
-          label: clause.title,
-          clauseRef: clause.clauseRef,
-          type: 'noul',
-        };
-      });
-
-      const ai = createInteractionsClient(apiKey);
-      const decisionsAi = createDecisionsClient(apiKey);
-
-      const [spatialSettled, decisionsSettled] = await Promise.allSettled([
-        createInteractionWithFallback(ai, {
-          input: spatialBlocks,
-          generation_config: { thinking_level: 'low' },
-          system_instruction:
-            'You are a veteran Indian investigative journalism visual forensics assistant. Be rigorous, factual, non-sensational, and precise with spatial coordinates [ymin, xmin, ymax, xmax] (0-1000). Always distinguish visually observed facts from legal determinations.',
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: SPATIAL_RESPONSE_SCHEMA,
-          },
-          store: false,
-        }),
-        decisionsAi.decisions.create({
-          model: DECISIONS_MODEL,
-          input: decisionBlocks,
-          questions: decisionsQuestions,
-        }),
-      ]);
-
-      if (spatialSettled.status === 'rejected') {
-        throw spatialSettled.reason;
-      }
-
-      const spatialRaw = spatialSettled.value.interaction.output_text || '';
-      const spatial = safeParseJson(spatialRaw);
-
       let decisions: any[] = [];
       let decisionsError: string | undefined;
 
-      if (decisionsSettled.status === 'fulfilled') {
-        const decisionResp = decisionsSettled.value;
+      try {
+        const decisionResp = await decisionsAi.decisions.create({
+          model: DECISIONS_MODEL,
+          input: decisionBlocks,
+          questions: decisionsQuestions,
+        });
+
         if (!decisionResp?.answers) {
-          decisionsError = 'Decisions API returned no calibrated answers (input may have been filtered by safety policy).';
+          decisionsError =
+            'Decisions API returned no calibrated answers (input may have been filtered by safety policy).';
         } else {
           for (const [key, meta] of Object.entries(decisionMeta)) {
             const ans = (decisionResp.answers as Record<string, any>)[key];
@@ -760,16 +918,26 @@ async function startServer() {
             }
           }
         }
-      } else {
-        console.error('[Backend] Decisions API error:', decisionsSettled.reason);
+      } catch (decErr: any) {
+        console.error('[Backend] Decisions API error:', decErr);
         decisionsError =
-          decisionsSettled.reason?.message || 'Calibrated Decisions API check unavailable for this request.';
+          decErr?.message || 'Calibrated Decisions API check unavailable for this request.';
+      }
+
+      // Omit internal dynamicDecisionQuestions array from spatial payload sent to browser
+      if (spatial && typeof spatial === 'object' && 'dynamicDecisionQuestions' in spatial) {
+        delete spatial.dynamicDecisionQuestions;
       }
 
       return res.json({
         spatial,
         decisions,
         decisionsError,
+        appliedLensId: effectiveLens.id,
+        appliedLensTitle: effectiveLens.title,
+        appliedLegalFramework: effectiveLens.legalFramework,
+        autoSwitched,
+        detectedSceneType,
         analyzedAt: new Date().toISOString(),
       });
     } catch (error: any) {
@@ -1368,6 +1536,7 @@ async function startServer() {
     app.use(['/server.cjs', '/server.cjs.map'], (_req: any, res: any) => res.status(404).end());
     app.use(express.static(distPath));
     app.use((_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

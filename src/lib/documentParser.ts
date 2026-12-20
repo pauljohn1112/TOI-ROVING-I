@@ -352,6 +352,9 @@ export function suggestLensesForDocument(title: string, textSample = ''): LensId
     matched.add('tender-audit');
     matched.add('before-after');
   }
+  if (/\b(fire|extinguisher|nbc|national building code|is\s*2190|is-?2190|is\s*15683|sprinkler|hydrant|fire exit|fire noc|fire services|building bylaw|life safety)\b/.test(hay)) {
+    matched.add('fire-safety');
+  }
 
   return Array.from(matched);
 }
