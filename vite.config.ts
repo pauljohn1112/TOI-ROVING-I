@@ -26,8 +26,8 @@ export default defineConfig({
       manifest: {
         id: '/',
         name: 'TOI Spatial Understanding Tool',
-        short_name: 'TOI Field',
-        description: 'Eleven-mode spatial field inspection and calibrated evidence verification toolkit for investigative journalists.',
+        short_name: 'TOI ROVING I',
+        description: 'Twelve-mode spatial field inspection and calibrated evidence verification toolkit for investigative journalists.',
         theme_color: '#0F172A',
         background_color: '#F8FAFC',
         display: 'standalone',

@@ -474,7 +474,7 @@ export default function App() {
       result,
     };
     const md = buildCaseMarkdownReport(tempRecord);
-    downloadTextFile(`toi-field-${effectiveLensId}-${Date.now()}.md`, md);
+    downloadTextFile(`toi-roving-i-${effectiveLensId}-${Date.now()}.md`, md);
   };
 
   const handleOpenSavedCase = (record: FieldCaseRecord) => {
@@ -512,7 +512,7 @@ export default function App() {
             className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 object-contain"
           />
           <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white">
-            TOI Field
+            TOI ROVING I
           </span>
         </button>
 
@@ -841,7 +841,7 @@ export default function App() {
               }
               onExportCase={(record) =>
                 downloadTextFile(
-                  `toi-field-${record.lensId}-${record.id}.md`,
+                  `toi-roving-i-${record.lensId}-${record.id}.md`,
                   buildCaseMarkdownReport(record)
                 )
               }

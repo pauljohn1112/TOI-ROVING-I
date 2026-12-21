@@ -1542,7 +1542,7 @@ ${LENS_DIRECTORY_SUMMARY}
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Backend] TOI Field Inspector running on http://localhost:${PORT}`);
+    console.log(`[Backend] TOI ROVING I Inspector running on http://localhost:${PORT}`);
   });
 }
 

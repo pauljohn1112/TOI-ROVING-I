@@ -1,8 +1,8 @@
 <p align="left">
-  <img src="public/toi-logo.png" alt="TOI Field Official Logo" width="88" />
+  <img src="public/toi-logo.png" alt="TOI ROVING I Official Logo" width="88" />
 </p>
 
-# TOI Spatial Understanding Tool (TOI Field)
+# TOI Spatial Understanding Tool (TOI ROVING I)
 
 ## Live App & Mobile PWA Install
 
@@ -16,7 +16,7 @@
 
 ## What This App Is
 
-**TOI Spatial Understanding Tool** (installed on mobile as **TOI Field**) is a mobile-first visual investigative journalism and civic-audit toolkit. Rather than acting as a generic image analyzer, it functions as a structured field desk in a reporter’s pocket—designed to compare what your camera sees on the ground directly against Indian statutes, government notifications, Supreme Court guidelines, and municipal tender terms.
+**TOI Spatial Understanding Tool** (installed on mobile as **TOI ROVING I**) is a mobile-first visual investigative journalism and civic-audit toolkit. Rather than acting as a generic image analyzer, it functions as a structured field desk in a reporter’s pocket—designed to compare what your camera sees on the ground directly against Indian statutes, government notifications, Supreme Court guidelines, and municipal tender terms.
 
 It is built as an installable **Progressive Web App (PWA)**, meaning it can be saved straight to a phone’s home screen from a browser, works smoothly one-handed in the field, and stores your reference rulebooks and saved case dossiers offline on the device.
 

@@ -112,12 +112,12 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'card' }> = ({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Install TOI Field App"
+          aria-label="Install TOI ROVING I App"
         >
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
             <div className="flex items-start justify-between gap-4">
               <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-50">
-                Install TOI Field on Your Phone
+                Install TOI ROVING I on Your Phone
               </h3>
               <button
                 type="button"
@@ -137,7 +137,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'card' }> = ({
               ) : (
                 <>
                   <p>1. On Android Chrome, open the browser menu (three dots at top-right) and tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.</p>
-                  <p>2. Launch <strong>TOI Field</strong> directly from your home screen for full-screen camera inspection and saved offline case files.</p>
+                  <p>2. Launch <strong>TOI ROVING I</strong> directly from your home screen for full-screen camera inspection and saved offline case files.</p>
                 </>
               )}
             </div>
